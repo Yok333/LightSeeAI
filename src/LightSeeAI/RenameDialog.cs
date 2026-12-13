@@ -22,7 +22,7 @@ internal sealed class RenameDialog : Window
         _count = count;
         _sampleName = sampleName;
 
-        Title = "Renombrar " + count + (count == 1 ? " foto" : " fotos");
+        Title = count == 1 ? L.Get("RenameTitleOne") : L.Format("RenameTitleMany", count);
         Width = 380;
         SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -54,13 +54,13 @@ internal sealed class RenameDialog : Window
 
         var ok = new Button
         {
-            Content = "Renombrar",
+            Content = L.Get("Rename").TrimEnd('…'),
             IsDefault = true,
             MinWidth = 90,
             Margin = new Thickness(0, 0, 6, 0),
         };
 
-        var cancel = new Button { Content = "Cancelar", IsCancel = true, MinWidth = 90 };
+        var cancel = new Button { Content = L.Get("Cancel"), IsCancel = true, MinWidth = 90 };
 
         ok.Click += (_, _) =>
         {
@@ -80,9 +80,9 @@ internal sealed class RenameDialog : Window
         buttons.Children.Add(cancel);
 
         var panel = new StackPanel { Margin = new Thickness(14) };
-        panel.Children.Add(new TextBlock { Text = "Nombre base" });
+        panel.Children.Add(new TextBlock { Text = L.Get("BaseName") });
         panel.Children.Add(_prefix);
-        panel.Children.Add(new TextBlock { Text = "Número inicial" });
+        panel.Children.Add(new TextBlock { Text = L.Get("StartNumber") });
         panel.Children.Add(_start);
         panel.Children.Add(_preview);
         panel.Children.Add(buttons);
@@ -109,7 +109,7 @@ internal sealed class RenameDialog : Window
         string last = Prefix + "_" + (Start + _count - 1).ToString(digits) + extension;
 
         _preview.Text = _count == 1
-            ? "Queda: " + first
-            : "Primera: " + first + "\nÚltima: " + last;
+            ? L.Format("PreviewOne", first)
+            : L.Format("PreviewMany", first, last);
     }
 }

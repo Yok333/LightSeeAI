@@ -27,6 +27,7 @@ public static class XmpCheckTest
     private static readonly XNamespace Dc = "http://purl.org/dc/elements/1.1/";
     private static readonly XNamespace Crs = "http://ns.adobe.com/camera-raw-settings/1.0/";
     private static readonly XNamespace Meta = "adobe:ns:meta/";
+    private static readonly XNamespace Photoshop = "http://ns.adobe.com/photoshop/1.0/";
 
     /// <summary>Archivo .xmp tal como lo escribe Lightroom Classic.</summary>
     private const string LightroomSample = """
@@ -108,6 +109,7 @@ public static class XmpCheckTest
             ReadRawXml(photo);
             CheckExifTool(photo);
             ReadLightroomSample(work);
+            KeepForeignFields(work);
             EdgeCases(work, photo, marks, develop);
         }
         catch (Exception ex)
@@ -171,8 +173,10 @@ public static class XmpCheckTest
         string path = XmpSidecar.PathFor(photo);
         string text = File.ReadAllText(path);
 
-        Check("archivo: empieza con la declaración XML",
-            text.TrimStart().StartsWith("<?xml", StringComparison.Ordinal), "<?xml version=\"1.0\"…");
+        // Adobe no pone declaración XML: el paquete arranca en <?xpacket?>
+        Check("archivo: sin declaración XML, como Adobe",
+            !text.Contains("<?xml", StringComparison.Ordinal),
+            text.Contains("<?xml", StringComparison.Ordinal) ? "tiene declaración" : "sin declaración");
 
         var doc = XDocument.Load(path);
         Check("raíz: xmpmeta de Adobe", doc.Root?.Name == Meta + "xmpmeta", doc.Root?.Name.ToString() ?? "sin raíz");
@@ -230,10 +234,10 @@ public static class XmpCheckTest
                 ((string?)description?.Attribute(XNamespace.Xmlns + "dc")) ?? "-",
                 ((string?)description?.Attribute(XNamespace.Xmlns + "crs")) ?? "-"));
 
-        if (!text.Contains("<?xpacket", StringComparison.Ordinal))
-        {
-            Info("el archivo no lleva cabecera xpacket; Adobe la escribe y conviene agregarla");
-        }
+        Check("cabecera y pie xpacket",
+            text.StartsWith("<?xpacket begin=", StringComparison.Ordinal) &&
+            text.Contains("<?xpacket end=\"w\"?>", StringComparison.Ordinal),
+            text.StartsWith("<?xpacket begin=", StringComparison.Ordinal) ? "presente" : "falta");
     }
 
     // ------------------------------------------------------------ lector externo
@@ -392,6 +396,48 @@ public static class XmpCheckTest
         Check(".xmp roto: no revienta y se repone",
             survived && recovered && XmpSidecar.Read(broken)?.Rating == 2,
             survived ? "se reescribió" : "devolvió datos");
+    }
+
+    /// <summary>
+    /// Un .xmp escrito por otra app debe conservar sus campos al reescribirlo:
+    /// solo cambian los que LightSeeAI entiende.
+    /// </summary>
+    private static void KeepForeignFields(string work)
+    {
+        string photo = Path.Combine(work, "ajena.CR2");
+        string sidecar = XmpSidecar.PathFor(photo);
+        File.WriteAllText(sidecar, LightroomSample.Replace("{BOM}", "\uFEFF", StringComparison.Ordinal));
+
+        bool written = XmpSidecar.Write(photo,
+            new XmpMarks(5, "blue", new[] { "nueva" }),
+            new DevelopSettings { Exposure = 0.5, Temperature = 6000 });
+
+        var document = XDocument.Load(sidecar);
+        var description = document.Descendants(Rdf + "Description").FirstOrDefault();
+        string text = File.ReadAllText(sidecar);
+        var marks = XmpSidecar.Read(photo);
+        var develop = XmpSidecar.ReadDevelop(photo);
+
+        Check("otra app: se reescribe", written, sidecar);
+
+        Check("otra app: conserva xmp:CreatorTool",
+            (string?)description?.Attribute(Xmp + "CreatorTool") == "Adobe Photoshop Lightroom Classic 13.2",
+            (string?)description?.Attribute(Xmp + "CreatorTool") ?? "falta");
+
+        Check("otra app: conserva crs:WhiteBalance",
+            (string?)description?.Attribute(Crs + "WhiteBalance") == "Custom",
+            (string?)description?.Attribute(Crs + "WhiteBalance") ?? "falta");
+
+        Check("otra app: conserva photoshop:DateCreated",
+            (string?)description?.Attribute(Photoshop + "DateCreated") is not null,
+            (string?)description?.Attribute(Photoshop + "DateCreated") ?? "falta");
+
+        Check("otra app: cambian marcas y ajustes",
+            marks?.Rating == 5 && develop is not null && Near(develop.Exposure, 0.5),
+            marks is null ? "sin marcas" : $"{marks.Rating} estrellas, exp {develop?.Exposure:0.00}");
+
+        int headers = text.Split("<?xpacket begin=", StringSplitOptions.None).Length - 1;
+        Check("otra app: una sola cabecera xpacket", headers == 1, $"{headers} cabecera(s)");
     }
 
     // ------------------------------------------------------------ ayudas

@@ -27,12 +27,53 @@ jobs:
         with:
           exe: dist\LightSeeAI-win-x64\LightSeeAI.exe
 
+      - name: Bajar el modelo de IA
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          # Misma URL, tamano y sha256 que Ai/Tagger.cs.
+          $url = "https://media.githubusercontent.com/media/onnx/models/4c46cd00fbdb7cd30b6c1c17ab54f2e1f4f7b177/validated/vision/classification/mobilenet/model/mobilenetv2-7.onnx"
+          $bytes = 14246826
+          $hash = "c1c513582d56afceff8516c73804e484c81c6a830712ab6d682253f4a3cd042f"
+          $target = "dist\LightSeeAI-win-x64\models\mobilenetv2-7.onnx"
+
+          New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile $target
+
+          $size = (Get-Item $target).Length
+          if ($size -ne $bytes) {
+            Write-Error "tamano no coincide. Esperado $bytes, llego $size"
+            exit 1
+          }
+
+          $actual = (Get-FileHash $target -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $hash) {
+            Write-Error "sha256 no coincide. Esperado $hash, llego $actual"
+            exit 1
+          }
+
+          Write-Host "modelo: $size bytes"
+
       - name: Comprimir
         shell: pwsh
         run: |
           Copy-Item LICENSE   dist\LightSeeAI-win-x64\
           Copy-Item README.md dist\LightSeeAI-win-x64\
           Compress-Archive -Path dist\LightSeeAI-win-x64 -DestinationPath dist\LightSeeAI-win-x64.zip
+
+          # El modelo tiene que quedar dentro del zip, con su tamano exacto.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "dist\LightSeeAI-win-x64.zip"))
+          $model = $zip.Entries | Where-Object { $_.FullName -like "*models*mobilenetv2-7.onnx" }
+          $modelBytes = if ($model) { $model.Length } else { 0 }
+          $zip.Dispose()
+
+          if ($modelBytes -ne 14246826) {
+            Write-Error "el zip no trae el modelo completo: $modelBytes bytes"
+            exit 1
+          }
+          Write-Host "modelo en el zip: $modelBytes bytes"
 
           $hash = (Get-FileHash dist\LightSeeAI-win-x64.zip -Algorithm SHA256).Hash.ToLower()
           "$hash  LightSeeAI-win-x64.zip" | Set-Content dist\LightSeeAI-win-x64.zip.sha256 -NoNewline

@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using LightSeeAI.Imaging;
@@ -30,6 +31,10 @@ public static class XmpSidecar
     private static readonly XNamespace Meta = MetaNs;
     private static readonly XNamespace Crs = CrsNs;
 
+    /// <summary>Cabecera y pie del paquete XMP, como los escribe Adobe.</summary>
+    private const string PacketHead = "<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n";
+    private const string PacketTail = "\n<?xpacket end=\"w\"?>";
+
     /// <summary>Ruta del .xmp: el nombre completo de la foto más «.xmp».</summary>
     public static string PathFor(string photoPath) => photoPath + ".xmp";
 
@@ -45,55 +50,33 @@ public static class XmpSidecar
 
         try
         {
-            var kept = marks is null || develop is null ? ReadAll(photoPath) : null;
-            var finalMarks = marks ?? kept?.Marks ?? new XmpMarks(0, "", Array.Empty<string>());
-            var finalDevelop = develop ?? kept?.Develop;
+            // Se parte del archivo que ya hay: lo que no entendemos no se toca.
+            var document = LoadOrCreate(sidecar);
+            var description = EnsureDescription(document);
 
-            var description = new XElement(Rdf + "Description",
-                new XAttribute(XNamespace.Xmlns + "xmp", XmpNs),
-                new XAttribute(XNamespace.Xmlns + "dc", DcNs),
-                new XAttribute(Rdf + "about", ""),
-                new XAttribute(Xmp + "Rating", Math.Clamp(finalMarks.Rating, 0, 5)));
+            if (marks is not null) ApplyMarks(description, marks);
+            if (develop is not null) ApplyDevelop(description, develop);
 
-            if (LabelOf(finalMarks.Color) is { Length: > 0 } label)
+            // El paquete viejo puede traer sus propias instrucciones.
+            foreach (var instruction in document.Nodes().OfType<XProcessingInstruction>().ToList())
             {
-                description.Add(new XAttribute(Xmp + "Label", label));
+                if (instruction.Target == "xpacket") instruction.Remove();
             }
 
-            if (finalMarks.Keywords.Count > 0)
+            // El paquete va sin declaración XML, y el comienzo lleva el BOM, como en Adobe.
+            var settings = new XmlWriterSettings
             {
-                description.Add(new XElement(Dc + "subject",
-                    new XElement(Rdf + "Bag",
-                        finalMarks.Keywords.Select(name => new XElement(Rdf + "li", name)))));
-            }
+                Indent = true,
+                OmitXmlDeclaration = true,
+                Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            };
 
-            if (finalDevelop is not null)
-            {
-                description.Add(new XAttribute(XNamespace.Xmlns + "crs", CrsNs));
-                description.Add(new XAttribute(Crs + "Exposure2012", Format(finalDevelop.Exposure, "0.00")));
-                description.Add(new XAttribute(Crs + "Temperature", Format(finalDevelop.Temperature, "0")));
-                description.Add(new XAttribute(Crs + "Tint", Format(finalDevelop.Tint, "0")));
-                description.Add(new XAttribute(Crs + "Saturation", Format(finalDevelop.Saturation, "0")));
-
-                if (!DevelopSettings.IsStraight(finalDevelop.EffectiveCurve))
-                {
-                    description.Add(new XElement(Crs + "ToneCurvePV2012",
-                        new XElement(Rdf + "Seq",
-                            finalDevelop.EffectiveCurve.Select(point => new XElement(Rdf + "li",
-                                Format(point.X, "0") + ", " + Format(point.Y, "0"))))));
-                }
-            }
-
-            var document = new XDocument(
-                new XElement(Meta + "xmpmeta",
-                    new XAttribute(XNamespace.Xmlns + "x", MetaNs),
-                    new XAttribute(Meta + "xmptk", "LightSeeAI"),
-                    new XElement(Rdf + "RDF",
-                        new XAttribute(XNamespace.Xmlns + "rdf", RdfNs),
-                        description)));
+            var body = new StringBuilder();
+            using (var writer = XmlWriter.Create(body, settings)) document.Save(writer);
 
             // Primero a un temporal, después el reemplazo: nunca queda un .xmp a medias.
-            document.Save(temp);
+            File.WriteAllText(temp, PacketHead + body + PacketTail,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             File.Move(temp, sidecar, overwrite: true);
             return true;
         }
@@ -102,6 +85,125 @@ public static class XmpSidecar
             TryDelete(temp);
             return false;
         }
+    }
+
+    /// <summary>El documento que ya existe, o uno nuevo si falta o está roto.</summary>
+    private static XDocument LoadOrCreate(string sidecar)
+    {
+        try
+        {
+            if (File.Exists(sidecar))
+            {
+                var loaded = XDocument.Load(sidecar, LoadOptions.None);
+                if (loaded.Root?.Name == Meta + "xmpmeta") return loaded;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
+        {
+            // Un archivo roto se reemplaza por uno nuevo.
+        }
+
+        return new XDocument(
+            new XElement(Meta + "xmpmeta",
+                new XAttribute(XNamespace.Xmlns + "x", MetaNs),
+                new XAttribute(Meta + "xmptk", "LightSeeAI"),
+                new XElement(Rdf + "RDF",
+                    new XAttribute(XNamespace.Xmlns + "rdf", RdfNs))));
+    }
+
+    /// <summary>La primera descripción RDF; se crea si el archivo no tiene ninguna.</summary>
+    private static XElement EnsureDescription(XDocument document)
+    {
+        var description = document.Root?.Descendants(Rdf + "Description").FirstOrDefault();
+        if (description is not null) return description;
+
+        var rdf = document.Root?.Element(Rdf + "RDF");
+        if (rdf is null)
+        {
+            rdf = new XElement(Rdf + "RDF", new XAttribute(XNamespace.Xmlns + "rdf", RdfNs));
+            document.Root?.Add(rdf);
+        }
+
+        description = new XElement(Rdf + "Description",
+            new XAttribute(XNamespace.Xmlns + "xmp", XmpNs),
+            new XAttribute(XNamespace.Xmlns + "dc", DcNs),
+            new XAttribute(Rdf + "about", ""));
+
+        rdf.Add(description);
+        return description;
+    }
+
+    /// <summary>Agrega el prefijo si falta, para que el campo salga con su nombre de Adobe.</summary>
+    private static void EnsurePrefix(XElement element, string prefix, XNamespace ns)
+    {
+        if (element.Attribute(XNamespace.Xmlns + prefix) is null)
+        {
+            element.Add(new XAttribute(XNamespace.Xmlns + prefix, ns.NamespaceName));
+        }
+    }
+
+    /// <summary>Cambia solo las marcas; los demás campos quedan como estaban.</summary>
+    private static void ApplyMarks(XElement description, XmpMarks marks)
+    {
+        EnsurePrefix(description, "xmp", Xmp);
+        description.SetAttributeValue(Xmp + "Rating", Math.Clamp(marks.Rating, 0, 5));
+
+        if (LabelOf(marks.Color) is { Length: > 0 } label)
+        {
+            description.SetAttributeValue(Xmp + "Label", label);
+        }
+        else
+        {
+            description.Attribute(Xmp + "Label")?.Remove();
+        }
+
+        var subject = description.Element(Dc + "subject");
+
+        if (marks.Keywords.Count == 0)
+        {
+            subject?.Remove();
+            return;
+        }
+
+        EnsurePrefix(description, "dc", Dc);
+
+        if (subject is null)
+        {
+            subject = new XElement(Dc + "subject");
+            description.Add(subject);
+        }
+
+        subject.ReplaceNodes(new XElement(Rdf + "Bag",
+            marks.Keywords.Select(name => new XElement(Rdf + "li", name))));
+    }
+
+    /// <summary>Cambia solo los ajustes de revelado; los demás campos quedan como estaban.</summary>
+    private static void ApplyDevelop(XElement description, DevelopSettings develop)
+    {
+        EnsurePrefix(description, "crs", Crs);
+
+        description.SetAttributeValue(Crs + "Exposure2012", Format(develop.Exposure, "0.00"));
+        description.SetAttributeValue(Crs + "Temperature", Format(develop.Temperature, "0"));
+        description.SetAttributeValue(Crs + "Tint", Format(develop.Tint, "0"));
+        description.SetAttributeValue(Crs + "Saturation", Format(develop.Saturation, "0"));
+
+        var curve = description.Element(Crs + "ToneCurvePV2012");
+
+        if (DevelopSettings.IsStraight(develop.EffectiveCurve))
+        {
+            curve?.Remove();
+            return;
+        }
+
+        if (curve is null)
+        {
+            curve = new XElement(Crs + "ToneCurvePV2012");
+            description.Add(curve);
+        }
+
+        curve.ReplaceNodes(new XElement(Rdf + "Seq",
+            develop.EffectiveCurve.Select(point => new XElement(Rdf + "li",
+                Format(point.X, "0") + ", " + Format(point.Y, "0")))));
     }
 
     /// <summary>Lee el .xmp de una foto; null si no existe o no se puede leer.</summary>

@@ -65,6 +65,9 @@ public partial class MainWindow : Window
     /// <summary>Ajustes de revelado de la foto abierta.</summary>
     private DevelopSettings _develop = DevelopSettings.Default;
 
+    /// <summary>Ajustes copiados de otra foto, listos para pegar.</summary>
+    private DevelopSettings? _developClipboard;
+
     /// <summary>Copia chica para la vista previa; el original queda a salvo.</summary>
     private BitmapSource? _developBase;
 
@@ -116,6 +119,7 @@ public partial class MainWindow : Window
     private string _keywordFilter = "";
     private string _search = "";
     private bool _filtersReady;
+    private bool _languageReady;
 
     public MainWindow()
     {
@@ -189,7 +193,32 @@ public partial class MainWindow : Window
             }
         };
 
+        SetLanguageBox();
         PopulateFilters();
+    }
+
+    /// <summary>Marca el idioma actual en el selector, sin disparar el cambio.</summary>
+    private void SetLanguageBox()
+    {
+        _languageReady = false;
+        LanguageBox.SelectedIndex = Localization.Current.Language == UiLanguage.Spanish ? 1 : 0;
+        _languageReady = true;
+    }
+
+    private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_languageReady) return;
+
+        Localization.Current.SetLanguage(
+            LanguageBox.SelectedIndex == 1 ? UiLanguage.Spanish : UiLanguage.English);
+
+        // Los textos de XAML se actualizan solos; estos los escribe el código.
+        PopulateFilters();
+        ShowMissing();
+        UpdateGridHint();
+        UpdateStatus();
+        UpdateDevelopLabels();
+        DevelopNote.Text = L.Get("DevelopNoteDefault");
     }
 
     /// <summary>Catálogo SQLite compartido por la ventana.</summary>
@@ -229,7 +258,7 @@ public partial class MainWindow : Window
 
     private async void OnOpenFolderClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFolderDialog { Title = "Abrir carpeta de fotos" };
+        var dialog = new OpenFolderDialog { Title = L.Get("OpenFolderTitle") };
         if (dialog.ShowDialog(this) == true)
         {
             await OpenFolderAsync(dialog.FolderName);
@@ -242,7 +271,7 @@ public partial class MainWindow : Window
 
         if (!Directory.Exists(folder))
         {
-            MessageBox.Show(this, $"No existe la carpeta:\n{folder}", "LightSeeAI",
+            MessageBox.Show(this, L.Format("Msg_NoFolder", folder), "LightSeeAI",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -289,7 +318,7 @@ public partial class MainWindow : Window
         {
             if (version == _version)
             {
-                MessageBox.Show(this, "No se pudo leer la carpeta.\n\n" + ex.Message, "LightSeeAI",
+                                    MessageBox.Show(this, L.Format("Msg_ReadFolder", ex.Message), "LightSeeAI",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
 
@@ -304,7 +333,7 @@ public partial class MainWindow : Window
 
         if (_allPaths.Count == 0)
         {
-            MessageBox.Show(this, "La carpeta no tiene fotos compatibles.", "LightSeeAI",
+            MessageBox.Show(this, L.Get("Msg_NoPhotos"), "LightSeeAI",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -343,7 +372,7 @@ public partial class MainWindow : Window
         CancelButton.IsEnabled = true;
         IndexBar.Maximum = _allPaths.Count;
         IndexBar.Value = _done;
-        ProgressText.Text = $"Indexando {_done}/{_allPaths.Count}";
+        ProgressText.Text = L.Format("Indexing", _done, _allPaths.Count);
 
         int version = _version;
 
@@ -541,7 +570,7 @@ public partial class MainWindow : Window
         if (!_live) return;
 
         IndexBar.Value = _done;
-        ProgressText.Text = $"Indexando {_done}/{_allPaths.Count}";
+        ProgressText.Text = L.Format("Indexing", _done, _allPaths.Count);
 
         if (ReferenceEquals(item, _selected))
         {
@@ -552,7 +581,7 @@ public partial class MainWindow : Window
     private void OnCancelClick(object sender, RoutedEventArgs e)
     {
         CancelIndex();
-        ProgressText.Text = "Cancelando…";
+        ProgressText.Text = L.Get("Canceling");
         CancelButton.IsEnabled = false;
     }
 
@@ -664,11 +693,11 @@ public partial class MainWindow : Window
 
         MissingBar.Visibility = Visibility.Visible;
         MissingText.Text = _missing.Count == 1
-            ? "1 foto ya no está en la carpeta. Se quitó del catálogo."
-            : $"{_missing.Count} fotos ya no están en la carpeta. Se quitaron del catálogo.";
+            ? L.Get("MissingGoneOne")
+            : L.Format("MissingGoneMany", _missing.Count);
 
         var names = _missing.Take(30).Select(Path.GetFileName).ToList();
-        if (_missing.Count > 30) names.Add($"… y {_missing.Count - 30} más");
+        if (_missing.Count > 30) names.Add(L.Format("MoreNames", _missing.Count - 30));
         MissingText.ToolTip = string.Join("\n", names);
     }
 
@@ -679,10 +708,10 @@ public partial class MainWindow : Window
     {
         GridHint.Visibility = _gridMode && _paths.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         GridHint.Text = _folder is null
-            ? "Abre una carpeta con «Abrir carpeta…» o arrástrala aquí"
+            ? L.Get("GridHint")
             : _allPaths.Count == 0
-                ? "La carpeta no tiene fotos compatibles"
-                : "Ninguna foto cumple el filtro";
+                ? L.Get("HintNoPhotos")
+                : L.Get("HintFiltered");
     }
 
     private void OnTileMouseDown(object sender, MouseButtonEventArgs e)
@@ -1064,14 +1093,14 @@ public partial class MainWindow : Window
         _filtersReady = false;
 
         ColorFilter.Items.Clear();
-        ColorFilter.Items.Add(new ComboBoxItem { Content = "Todos", Tag = "" });
+        ColorFilter.Items.Add(new ComboBoxItem { Content = L.Get("All"), Tag = "" });
         foreach (var label in ColorLabels.All)
         {
-            ColorFilter.Items.Add(new ComboBoxItem { Content = label.Name, Tag = label.Key });
+            ColorFilter.Items.Add(new ComboBoxItem { Content = L.Get("Color_" + label.Key), Tag = label.Key });
         }
 
         KeywordFilter.Items.Clear();
-        KeywordFilter.Items.Add(new ComboBoxItem { Content = "Todas", Tag = "" });
+        KeywordFilter.Items.Add(new ComboBoxItem { Content = L.Get("All"), Tag = "" });
         if (_catalog is not null && _folder is not null)
         {
             foreach (string name in _catalog.Keywords(_folder))
@@ -1263,7 +1292,7 @@ public partial class MainWindow : Window
 
         if (!File.Exists(path))
         {
-            MessageBox.Show(this, $"No existe el archivo:\n{path}", "LightSeeAI",
+            MessageBox.Show(this, L.Format("Msg_NoFile", path), "LightSeeAI",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -1271,7 +1300,7 @@ public partial class MainWindow : Window
         _busy = true;
         _currentPath = path;
         FileNameText.Text = Path.GetFileName(path);
-        CameraText.Text = "Abriendo…";
+        CameraText.Text = L.Get("Opening");
         ExifText.Text = "";
         SizeText.Text = "";
         ColorText.Text = "";
@@ -1290,7 +1319,7 @@ public partial class MainWindow : Window
             _current = null;
             Viewer.SetImage(null);
             CameraText.Text = "";
-            MessageBox.Show(this, "No se pudo abrir el archivo.\n\n" + ex.Message,
+            MessageBox.Show(this, L.Format("Msg_OpenFile", ex.Message),
                 "LightSeeAI", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
@@ -1397,6 +1426,15 @@ public partial class MainWindow : Window
     internal DevelopSettings DevelopForTest => _develop;
 
     internal bool DevelopPanelForTest => DevelopPanel.Visibility == Visibility.Visible;
+
+    internal DevelopSettings? DevelopClipboardForTest => _developClipboard;
+
+    internal void CopyDevelopForTest() => CopyDevelop();
+
+    internal void PasteDevelopForTest() => PasteDevelop();
+
+    internal Task<int> ApplyDevelopToSelectionForTestAsync(IReadOnlyList<string> paths)
+        => ApplyDevelopToSelectionAsync(paths);
 
     internal int MissingCountForTest => _missing.Count;
 
@@ -1573,20 +1611,20 @@ public partial class MainWindow : Window
     {
         if (!_gridMode) return;
 
-        FileNameText.Text = _folder is null ? "Ninguna carpeta" : _folder;
+        FileNameText.Text = _folder is null ? L.Get("NoFolder") : _folder;
         CameraText.Text = _paths.Count == 0
             ? ""
             : HasFilter
-                ? $"{_paths.Count} de {_allPaths.Count} fotos"
-                : $"{_paths.Count} fotos";
+                ? L.Format("PhotoCountFiltered", _paths.Count, _allPaths.Count)
+                : L.Format("PhotoCount", _paths.Count);
 
-        if (_selection.Count > 1) CameraText.Text += $"   ·   {_selection.Count} seleccionadas";
+        if (_selection.Count > 1) CameraText.Text += "   ·   " + L.Format("SelectedCount", _selection.Count);
 
         if (_selected is not null)
         {
-            // Cámara y objetivo primero; después los ajustes y el archivo.
-            ExifText.Text = _selected.Metadata.Summary;
-            SizeText.Text = $"{_selected.Metadata.Settings}   {_selected.Metadata.Size}   {_selected.FileName}";
+            // En la cuadrícula basta con la cámara; el resto se ve en la ficha y en la foto.
+            ExifText.Text = _selected.Metadata.Camera;
+            SizeText.Text = "";
         }
         else
         {
@@ -1601,16 +1639,20 @@ public partial class MainWindow : Window
         }
 
         var parts = new List<string>(3);
-        if (_indexSeconds > 0) parts.Add($"indexado en {_indexSeconds:F1} s");
-        if (_cacheHits > 0) parts.Add($"caché {_cacheHits}");
-        if (_failed > 0) parts.Add($"fallos {_failed}");
+        if (_indexSeconds > 0) parts.Add(L.Format("Indexed", _indexSeconds.ToString("F1")));
+        if (_cacheHits > 0) parts.Add(L.Format("CacheCount", _cacheHits));
+        if (_failed > 0) parts.Add(L.Format("FailedCount", _failed));
         parts.Add(DisplayProfile.Name);
 
         ColorText.Text = string.Join("   ·   ", parts);
     }
 
     private void UpdateZoomLabel()
-        => ZoomLabel.Text = Viewer.Source is null ? "—" : $"{Viewer.ZoomPercent:F0} %";
+    {
+        bool hasPhoto = Viewer.Source is not null;
+        ZoomLabel.Text = hasPhoto ? $"{Viewer.ZoomPercent:F0} %" : "";
+        ZoomLabel.Visibility = hasPhoto ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     // ------------------------------------------------------------- revelado
 
@@ -1650,7 +1692,8 @@ public partial class MainWindow : Window
         watch.Stop();
 
         Viewer.ReplaceImage(image);
-        DevelopNote.Text = $"Vista previa {image.PixelWidth}×{image.PixelHeight} · {watch.Elapsed.TotalMilliseconds:F0} ms";
+        DevelopNote.Text = L.Format("NotePreview", image.PixelWidth, image.PixelHeight,
+            watch.Elapsed.TotalMilliseconds.ToString("F0"));
     }
 
     private void UpdateDevelopLabels()
@@ -1719,6 +1762,78 @@ public partial class MainWindow : Window
         _developDirty = false;
     }
 
+    // ------------------------------------------------ ajustes entre fotos
+
+    /// <summary>Guarda una copia de los ajustes de esta foto.</summary>
+    private void CopyDevelop()
+    {
+        if (_currentPath is null) return;
+
+        SaveDevelop();
+        _developClipboard = _develop;
+        PasteDevelopButton.IsEnabled = true;
+        DevelopNote.Text = L.Get("NoteCopied");
+    }
+
+    /// <summary>Pone en esta foto los ajustes copiados.</summary>
+    private void PasteDevelop()
+    {
+        if (_currentPath is null || _developClipboard is null) return;
+
+        _develop = _developClipboard;
+        ShowDevelop(_develop);
+        RenderDevelop();
+        _developDirty = true;
+        SaveDevelop();
+
+        DevelopNote.Text = L.Get("NotePasted");
+    }
+
+    /// <summary>Escribe los ajustes de esta foto en cada ruta, sin tocar sus marcas.</summary>
+    private async Task<int> ApplyDevelopToSelectionAsync(IReadOnlyList<string> paths)
+    {
+        SaveDevelop();
+        var settings = _develop;
+
+        return await Task.Run(() => paths.Count(path => !XmpSidecar.Write(path, develop: settings)));
+    }
+
+    private void OnCopyDevelopClick(object sender, RoutedEventArgs e) => CopyDevelop();
+
+    private void OnPasteDevelopClick(object sender, RoutedEventArgs e) => PasteDevelop();
+
+    private async void OnApplyDevelopClick(object sender, RoutedEventArgs e)
+    {
+        if (_currentPath is null) return;
+
+        var paths = SelectionPaths();
+        if (paths.Count < 2)
+        {
+            DevelopNote.Text = L.Get("NoteApplyNeedTwo");
+            return;
+        }
+
+        var answer = MessageBox.Show(this,
+            L.Format("Msg_ConfirmApply", paths.Count),
+            L.Get("Msg_ApplyTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+        if (answer != MessageBoxResult.Yes) return;
+
+        Mouse.OverrideCursor = Cursors.Wait;
+        try
+        {
+            int failed = await ApplyDevelopToSelectionAsync(paths);
+
+            DevelopNote.Text = failed == 0
+                ? L.Format("NoteApplied", paths.Count)
+                : L.Format("NoteAppliedSome", paths.Count - failed, paths.Count, failed);
+        }
+        finally
+        {
+            Mouse.OverrideCursor = null;
+        }
+    }
+
     private async void OnExportClick(object sender, RoutedEventArgs e)
     {
         if (_currentPath is null) return;
@@ -1743,18 +1858,19 @@ public partial class MainWindow : Window
         var watch = Stopwatch.StartNew();
 
         Mouse.OverrideCursor = Cursors.Wait;
-        DevelopNote.Text = "Exportando…";
+                    DevelopNote.Text = L.Get("ExportingNote");
 
         try
         {
             await Task.Run(() => JpegExporter.Export(source, settings, target));
             watch.Stop();
-            DevelopNote.Text = $"Exportado {Path.GetFileName(target)} en {watch.Elapsed.TotalSeconds:F1} s";
+            DevelopNote.Text = L.Format("NoteExported", Path.GetFileName(target),
+                watch.Elapsed.TotalSeconds.ToString("F1"));
         }
         catch (Exception ex)
         {
-            DevelopNote.Text = "No se pudo exportar.";
-            MessageBox.Show(this, "No se pudo exportar la foto.\n\n" + ex.Message, "LightSeeAI",
+            DevelopNote.Text = L.Get("NoteExportFailed");
+            MessageBox.Show(this, L.Format("Msg_ExportOne", ex.Message), "LightSeeAI",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
@@ -1772,7 +1888,7 @@ public partial class MainWindow : Window
 
         if (paths.Count == 0)
         {
-            MessageBox.Show(this, "Elige primero una o más fotos.", "LightSeeAI",
+            MessageBox.Show(this, L.Get("Msg_PickPhotos"), "LightSeeAI",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -1793,7 +1909,7 @@ public partial class MainWindow : Window
         ProgressArea.Visibility = Visibility.Visible;
         IndexBar.Maximum = paths.Count;
         IndexBar.Value = 0;
-        ProgressText.Text = $"Exportando 0/{paths.Count}";
+        ProgressText.Text = L.Format("Exporting", 0, paths.Count);
 
         var watch = Stopwatch.StartNew();
 
@@ -1825,7 +1941,7 @@ public partial class MainWindow : Window
                     Dispatcher.InvokeAsync(() =>
                     {
                         IndexBar.Value = now;
-                        ProgressText.Text = $"Exportando {now}/{paths.Count}";
+                        ProgressText.Text = L.Format("Exporting", now, paths.Count);
                     });
                 }
             });
@@ -1838,8 +1954,9 @@ public partial class MainWindow : Window
             CancelButton.Visibility = Visibility.Visible;
         }
 
-        string message = $"Exportadas {done - failed} de {paths.Count} en {watch.Elapsed.TotalSeconds:F1} s.";
-        if (failed > 0) message += $"\n\nFallaron {failed}.\n{firstError}";
+        string message = L.Format("ExportSummary", done - failed, paths.Count,
+            watch.Elapsed.TotalSeconds.ToString("F1"));
+        if (failed > 0) message += "\n\n" + L.Format("ExportFailedCount", failed, firstError);
 
         MessageBox.Show(this, message, "LightSeeAI", MessageBoxButton.OK,
             failed == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
@@ -1865,7 +1982,7 @@ public partial class MainWindow : Window
 
         if (paths.Count == 0)
         {
-            MessageBox.Show(this, "Elige primero una o más fotos.", "LightSeeAI",
+            MessageBox.Show(this, L.Get("Msg_PickPhotos"), "LightSeeAI",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -1876,7 +1993,7 @@ public partial class MainWindow : Window
         var plan = BuildRenamePlan(paths, dialog.Prefix, dialog.Start, out string? conflict);
         if (plan is null)
         {
-            MessageBox.Show(this, "Ya existe «" + conflict + "».\n\nElige otro nombre.", "LightSeeAI",
+            MessageBox.Show(this, L.Format("Msg_RenameConflict", conflict), "LightSeeAI",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -1925,7 +2042,7 @@ public partial class MainWindow : Window
 
         if (error is not null)
         {
-            MessageBox.Show(this, $"Se renombraron {moved.Count} de {moves.Count}.\n\n{error}",
+            MessageBox.Show(this, L.Format("Msg_RenamePartial", moved.Count, moves.Count, error),
                 "LightSeeAI", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -1963,11 +2080,11 @@ public partial class MainWindow : Window
     /// <summary>Pide etiquetas a la IA local para la foto principal.</summary>
     private async void OnSuggestClick(object sender, RoutedEventArgs e)
     {
-        string? path = _currentPath ?? _selected?.Path;
+        string? path = _selected?.Path ?? _currentPath;   // la foto principal manda
 
         if (path is null || !File.Exists(path))
         {
-            MessageBox.Show(this, "Elige una foto primero.", "LightSeeAI",
+            MessageBox.Show(this, L.Get("Msg_PickPhoto"), "LightSeeAI",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -1975,37 +2092,37 @@ public partial class MainWindow : Window
         AiPanel.Visibility = Visibility.Visible;
         AiList.ItemsSource = null;
         AiAddButton.IsEnabled = false;
-        AiNote.Text = "Preparando el modelo…";
+        AiNote.Text = L.Get("NotePreparingModel");
 
         try
         {
             // Solo se usa si el paquete no trae el modelo.
             var progress = new Progress<double>(value =>
-                AiNote.Text = $"Descargando el modelo… {value:P0}");
+                AiNote.Text = L.Format("NoteDownloading", value.ToString("P0")));
 
             if (!await Tagger.EnsureModelAsync(progress))
             {
-                AiNote.Text = "No se pudo preparar el modelo." + Detail();
+                AiNote.Text = L.Get("NoteModelFailed") + Detail();
                 return;
             }
 
-            AiNote.Text = "Analizando " + Path.GetFileName(path) + "…";
+            AiNote.Text = L.Format("NoteAnalyzing", Path.GetFileName(path));
             var tags = await Tagger.SuggestAsync(path, 6);
 
             if (tags.Count == 0)
             {
-                AiNote.Text = "Sin sugerencias." + Detail();
+                AiNote.Text = L.Get("NoteNoTags") + Detail();
                 return;
             }
 
             _suggestions = tags.Select(tag => tag.Name).ToList();
             AiList.ItemsSource = tags.Select(tag => $"{tag.Name} — {tag.Score:P0}").ToList();
             AiAddButton.IsEnabled = true;
-            AiNote.Text = "«Agregar todas» las suma a las palabras clave de la selección.";
+            AiNote.Text = L.Get("NoteTagsHint");
         }
         catch (Exception ex)
         {
-            AiNote.Text = "No se pudo analizar. " + ex.Message;
+            AiNote.Text = L.Format("NoteAnalyzeFailed", ex.Message);
         }
 
         // Motivo del fallo, si lo hay, como una frase corta.
@@ -2040,10 +2157,8 @@ public partial class MainWindow : Window
         }
 
         MessageBox.Show(this,
-            "LightSeeAI — catálogo y revelado local.\n\n" +
-            "Registro de errores:\n" + App.CrashLogPath +
-            "\n\nSi algo falla, adjunta ese archivo al informe del problema.",
-            "Ayuda", MessageBoxButton.OK, MessageBoxImage.Information);
+            L.Format("Msg_Help", App.CrashLogPath),
+            L.Get("Help"), MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     // ------------------------------------------------------------- catálogo
@@ -2064,8 +2179,7 @@ public partial class MainWindow : Window
                 if (!check.Ok)
                 {
                     Dispatcher.InvokeAsync(() => MessageBox.Show(this,
-                        "El catálogo tiene un problema:\n\n" + check.Detail +
-                        "\n\nHay copias de seguridad en:\n" + PhotoCatalog.BackupFolder,
+                        L.Format("Msg_CatalogProblem", check.Detail, PhotoCatalog.BackupFolder),
                         "LightSeeAI", MessageBoxButton.OK, MessageBoxImage.Warning));
                     return;
                 }
@@ -2086,12 +2200,12 @@ public partial class MainWindow : Window
         try
         {
             string path = await Task.Run(CatalogDb.Backup);
-            MessageBox.Show(this, "Copia guardada:\n" + path, "LightSeeAI",
+            MessageBox.Show(this, L.Format("Msg_BackupDone", path), "LightSeeAI",
                 MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "No se pudo guardar la copia.\n\n" + ex.Message, "LightSeeAI",
+            MessageBox.Show(this, L.Format("Msg_BackupFailed", ex.Message), "LightSeeAI",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
@@ -2110,15 +2224,14 @@ public partial class MainWindow : Window
 
             MessageBox.Show(this,
                 ok
-                    ? "El catálogo está sano."
-                    : "El catálogo tiene un problema:\n\n" + detail +
-                      "\n\nRestaura una copia de:\n" + PhotoCatalog.BackupFolder,
+                    ? L.Get("Msg_CatalogHealthy")
+                    : L.Format("Msg_CatalogRestore", detail, PhotoCatalog.BackupFolder),
                 "LightSeeAI", MessageBoxButton.OK,
                 ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "No se pudo revisar el catálogo.\n\n" + ex.Message, "LightSeeAI",
+            MessageBox.Show(this, L.Format("Msg_CatalogFailed", ex.Message), "LightSeeAI",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally

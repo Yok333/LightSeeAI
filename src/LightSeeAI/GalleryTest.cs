@@ -115,9 +115,13 @@ public static class GalleryTest
                 string.Format(CultureInfo.InvariantCulture,
                     "sube {0:F0} MB sobre la carpeta indexada", peakMemory - afterIndex));
 
-            Check("memoria: se libera al soltar", (withAll - afterRelease) >= (withAll - beforeEager) * 0.5,
-                string.Format(CultureInfo.InvariantCulture,
-                    "todas {0:F0} MB, después {1:F0} MB", withAll, afterRelease));
+            // Con una carpeta chica no hay nada que cargar de más: no se puede medir.
+            double eager = withAll - beforeEager;
+            Check("memoria: se libera al soltar", eager < 20 || withAll - afterRelease >= eager * 0.5,
+                eager < 20
+                    ? "no aplica: la carpeta es chica, no hubo que cargar de más"
+                    : string.Format(CultureInfo.InvariantCulture,
+                        "todas {0:F0} MB, después {1:F0} MB", withAll, afterRelease));
 
             double perThumb = allLoaded == 0 ? 0 : (withAll - beforeEager) * 1024 * 1024 / allLoaded;
             Log.AppendLine(string.Format(CultureInfo.InvariantCulture,

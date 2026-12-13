@@ -11,6 +11,9 @@ public partial class App : Application
 {
     public App()
     {
+        // El idioma elegido la última vez; inglés si no hay archivo.
+        Localization.Load();
+
         // Un fallo se guarda en un archivo antes de que la ventana se cierre.
         DispatcherUnhandledException += (_, args) => WriteCrash(args.Exception, "interfaz");
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>

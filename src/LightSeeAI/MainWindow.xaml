@@ -5,7 +5,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:LightSeeAI.Controls"
-        Title="LightSeeAI — catálogo"
+        xmlns:loc="clr-namespace:LightSeeAI"
+        Title="{loc:Loc Title}"
         Icon="Assets/LightSeeAI.ico"
         Height="820" Width="1240"
         Background="{StaticResource Chrome}"
@@ -22,72 +23,84 @@
     <Border Grid.Row="0" Background="{StaticResource Chrome}" Padding="10,8"
             BorderBrush="#333333" BorderThickness="0,0,0,1">
       <WrapPanel VerticalAlignment="Center">
-        <Button Content="Abrir carpeta…" Click="OnOpenFolderClick" ToolTip="Indexar una carpeta de fotos" />
-        <Button Content="Abrir RAW…" Click="OnOpenClick" ToolTip="Abrir una foto (Ctrl+O)" />
-        <Button Content="Copia" Click="OnBackupClick" ToolTip="Guardar una copia de seguridad del catálogo" />
-        <Button Content="Revisar" Click="OnCheckClick" ToolTip="Revisar la integridad del catálogo" />
-        <Button Content="Exportar…" Click="OnExportSelectionClick" ToolTip="Exportar la selección a JPEG con sus ajustes" />
-        <Button Content="Renombrar…" Click="OnRenameClick" ToolTip="Renombrar la selección con un nombre base y un número" />
-        <Button Content="Ayuda" Click="OnHelpClick" ToolTip="Ver la carpeta del registro de errores" />
+        <Button Content="{loc:Loc OpenFolder}" Click="OnOpenFolderClick" ToolTip="{loc:Loc Tip_OpenFolder}" />
+        <Button Content="{loc:Loc OpenRaw}" Click="OnOpenClick" ToolTip="{loc:Loc Tip_OpenRaw}" />
+        <Button Content="{loc:Loc Backup}" Click="OnBackupClick" ToolTip="{loc:Loc Tip_Backup}" />
+        <Button Content="{loc:Loc Check}" Click="OnCheckClick" ToolTip="{loc:Loc Tip_Check}" />
+        <Button Content="{loc:Loc ExportSel}" Click="OnExportSelectionClick" ToolTip="{loc:Loc Tip_ExportSel}" />
+        <Button Content="{loc:Loc Rename}" Click="OnRenameClick" ToolTip="{loc:Loc Tip_Rename}" />
+        <Button Content="{loc:Loc Help}" Click="OnHelpClick" ToolTip="{loc:Loc Tip_Help}" />
         <Border Width="1" Background="#3C3C3C" Margin="4,2,10,2" />
-        <ToggleButton x:Name="GridModeButton" Content="Contactos" IsChecked="True"
-                      Click="OnGridModeClick" ToolTip="Vista de contactos" />
-        <ToggleButton x:Name="PhotoModeButton" Content="Foto"
-                      Click="OnPhotoModeClick" ToolTip="Foto única" />
+        <ToggleButton x:Name="GridModeButton" Content="{loc:Loc Grid}" IsChecked="True"
+                      Click="OnGridModeClick" ToolTip="{loc:Loc Tip_Grid}" />
+        <ToggleButton x:Name="PhotoModeButton" Content="{loc:Loc Photo}"
+                      Click="OnPhotoModeClick" ToolTip="{loc:Loc Tip_Photo}" />
         <Border Width="1" Background="#3C3C3C" Margin="4,2,10,2" />
-        <Button Content="Ajustar" Click="OnFitClick" ToolTip="Ajustar a la ventana (F)" />
-        <Button Content="100%" Click="OnActualSizeClick" ToolTip="Un píxel de imagen por píxel de pantalla (1)" />
+        <Button Content="{loc:Loc Fit}" Click="OnFitClick" ToolTip="{loc:Loc Tip_Fit}" />
+        <Button Content="100%" Click="OnActualSizeClick" ToolTip="{loc:Loc Tip_Actual}" />
         <Button Content="−" Click="OnZoomOutClick" Width="32" />
         <Button Content="+" Click="OnZoomInClick" Width="32" />
-        <ToggleButton x:Name="ColorToggle" Content="Color administrado"
+        <ToggleButton x:Name="ColorToggle" Content="{loc:Loc ColorManaged}"
                       IsChecked="True" Click="OnColorToggleClick"
-                      ToolTip="Convierte al perfil ICC del monitor" />
+                      ToolTip="{loc:Loc Tip_ColorManaged}" />
         <TextBlock x:Name="ZoomLabel" Text="—" Foreground="{StaticResource Muted}"
                    VerticalAlignment="Center" Margin="12,0,0,0" />
+        <ComboBox x:Name="LanguageBox" Width="110" Margin="12,0,0,0"
+                  SelectionChanged="OnLanguageChanged" ToolTip="{loc:Loc Tip_Language}">
+          <ComboBoxItem Content="English" Tag="en" />
+          <ComboBoxItem Content="Español" Tag="es" />
+        </ComboBox>
       </WrapPanel>
     </Border>
 
     <Border Grid.Row="1" Background="{StaticResource Chrome}" Padding="10,6"
             BorderBrush="#333333" BorderThickness="0,0,0,1">
       <WrapPanel VerticalAlignment="Center">
-        <TextBlock Text="Buscar" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
-        <TextBox x:Name="SearchBox" Width="170" Margin="0,0,14,0"
-                 VerticalContentAlignment="Center" TextChanged="OnSearchChanged"
-                 ToolTip="Filtra por palabra clave y nombre de archivo mientras escribes" />
+        <StackPanel Orientation="Horizontal" Margin="0,0,14,0">
+          <TextBlock Text="{loc:Loc Search}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
+          <TextBox x:Name="SearchBox" Width="150"
+                   VerticalContentAlignment="Center" TextChanged="OnSearchChanged"
+                   ToolTip="{loc:Loc Tip_Search}" />
+        </StackPanel>
 
         <Border Width="1" Background="#3C3C3C" Margin="0,2,10,2" />
 
-        <TextBlock Text="Estrellas" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
-        <ComboBox x:Name="RatingFilter" Width="110" Margin="0,0,14,0"
-                  SelectionChanged="OnFilterChanged" ToolTip="Filtrar por estrellas">
-          <ComboBoxItem Content="Todas" Tag="0" IsSelected="True" />
-          <ComboBoxItem Content="1 o más" Tag="1" />
-          <ComboBoxItem Content="2 o más" Tag="2" />
-          <ComboBoxItem Content="3 o más" Tag="3" />
-          <ComboBoxItem Content="4 o más" Tag="4" />
-          <ComboBoxItem Content="5" Tag="5" />
-        </ComboBox>
+        <StackPanel Orientation="Horizontal" Margin="0,0,14,0">
+          <TextBlock Text="{loc:Loc Stars}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
+          <ComboBox x:Name="RatingFilter" Width="100"
+                    SelectionChanged="OnFilterChanged" ToolTip="{loc:Loc Tip_Stars}">
+            <ComboBoxItem Content="{loc:Loc All}" Tag="0" IsSelected="True" />
+            <ComboBoxItem Content="{loc:Loc Rating1}" Tag="1" />
+            <ComboBoxItem Content="{loc:Loc Rating2}" Tag="2" />
+            <ComboBoxItem Content="{loc:Loc Rating3}" Tag="3" />
+            <ComboBoxItem Content="{loc:Loc Rating4}" Tag="4" />
+            <ComboBoxItem Content="5" Tag="5" />
+          </ComboBox>
+        </StackPanel>
 
-        <TextBlock Text="Color" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
-        <ComboBox x:Name="ColorFilter" Width="120" Margin="0,0,14,0"
-                  SelectionChanged="OnFilterChanged" ToolTip="Filtrar por color de etiqueta" />
+        <StackPanel Orientation="Horizontal" Margin="0,0,14,0">
+          <TextBlock Text="{loc:Loc Color}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
+          <ComboBox x:Name="ColorFilter" Width="110"
+                    SelectionChanged="OnFilterChanged" ToolTip="{loc:Loc Tip_ColorFilter}" />
+        </StackPanel>
 
-        <TextBlock Text="Palabra clave" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
-        <ComboBox x:Name="KeywordFilter" Width="160" Margin="0,0,14,0"
-                  SelectionChanged="OnFilterChanged" ToolTip="Filtrar por palabra clave" />
+        <StackPanel Orientation="Horizontal" Margin="0,0,14,0">
+          <TextBlock Text="{loc:Loc Keyword}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
+          <ComboBox x:Name="KeywordFilter" Width="150"
+                    SelectionChanged="OnFilterChanged" ToolTip="{loc:Loc Tip_KeywordFilter}" />
+        </StackPanel>
 
-        <Button Content="Quitar filtros" Click="OnClearFiltersClick" />
+        <Button Content="{loc:Loc ClearFilters}" Click="OnClearFiltersClick" Margin="0,0,10,0" />
 
-        <Border Width="1" Background="#3C3C3C" Margin="10,2" />
-
-        <TextBlock Text="Palabras clave:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
-        <TextBox x:Name="KeywordBox" Width="210" VerticalContentAlignment="Center"
-                 KeyDown="OnKeywordKeyDown" IsEnabled="False"
-                 ToolTip="Palabras clave de la foto o de la selección, separadas por comas. Con varias fotos, se suman. Enter para guardar." />
-
-        <Button Content="Sugerir IA" Click="OnSuggestClick" Margin="10,0,0,0"
-                ToolTip="Sugiere palabras clave de la foto principal. Corre en tu equipo; el modelo ya viene incluido." />
-
+        <StackPanel Orientation="Horizontal">
+          <Border Width="1" Background="#3C3C3C" Margin="0,2,10,2" />
+          <TextBlock Text="{loc:Loc Keywords}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
+          <TextBox x:Name="KeywordBox" Width="210" VerticalContentAlignment="Center"
+                   KeyDown="OnKeywordKeyDown" IsEnabled="False"
+                   ToolTip="{loc:Loc Tip_Keywords}" />
+          <Button Content="{loc:Loc SuggestAi}" Click="OnSuggestClick" Margin="10,0,0,0"
+                  ToolTip="{loc:Loc Tip_SuggestAi}" />
+        </StackPanel>
       </WrapPanel>
     </Border>
 
@@ -104,7 +117,7 @@
       <Border Grid.Row="0" Grid.ColumnSpan="2" x:Name="MissingBar" Visibility="Collapsed"
               Background="#3A2F1E" BorderBrush="#6B5426" BorderThickness="0,0,0,1" Padding="10,5">
         <DockPanel>
-          <Button DockPanel.Dock="Right" Content="Cerrar" Click="OnMissingCloseClick" Padding="8,1" />
+          <Button DockPanel.Dock="Right" Content="{loc:Loc Close}" Click="OnMissingCloseClick" Padding="8,1" />
           <TextBlock x:Name="MissingText" Foreground="#E8D7A8" VerticalAlignment="Center"
                      TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
         </DockPanel>
@@ -172,7 +185,7 @@
                                  FontSize="13" Foreground="#E0B34A" Cursor="Hand"
                                  HorizontalAlignment="Center" VerticalAlignment="Center"
                                  MouseLeftButtonDown="OnStarsMouseDown"
-                                 ToolTip="Clic en una estrella para puntuar (teclas 1 a 5)" />
+                                 ToolTip="{loc:Loc Tip_StarsTile}" />
 
                       <TextBlock Grid.Row="2" Text="{Binding FileName}" Foreground="#D0D0D0"
                                  FontSize="11" Margin="6,1,6,0" TextTrimming="CharacterEllipsis" />
@@ -181,7 +194,7 @@
 
                       <Border Grid.Row="4" Background="{Binding ColorBrush}" CornerRadius="0,0,2,2"
                               Cursor="Hand" MouseLeftButtonDown="OnColorStripMouseDown"
-                              ToolTip="Color de etiqueta: clic para cambiar" />
+                              ToolTip="{loc:Loc Tip_ColorStrip}" />
                     </Grid>
                   </Border>
                 </DataTemplate>
@@ -198,11 +211,11 @@
               IsEnabled="False">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="14,10,14,16">
-            <TextBlock Text="Revelado" Foreground="{StaticResource Text}" FontWeight="SemiBold"
+            <TextBlock Text="{loc:Loc Develop}" Foreground="{StaticResource Text}" FontWeight="SemiBold"
                        FontSize="13" Margin="0,0,0,10" />
 
             <DockPanel Margin="0,0,0,2">
-              <TextBlock Text="Exposición" Foreground="{StaticResource Muted}" FontSize="11" />
+              <TextBlock Text="{loc:Loc Exposure}" Foreground="{StaticResource Muted}" FontSize="11" />
               <TextBlock x:Name="ExposureValue" DockPanel.Dock="Right" TextAlignment="Right"
                          Foreground="{StaticResource Text}" FontSize="11" />
             </DockPanel>
@@ -210,7 +223,7 @@
                     LargeChange="0.5" Margin="0,0,0,8" ValueChanged="OnDevelopChanged" />
 
             <DockPanel Margin="0,0,0,2">
-              <TextBlock Text="Temperatura" Foreground="{StaticResource Muted}" FontSize="11" />
+              <TextBlock Text="{loc:Loc Temperature}" Foreground="{StaticResource Muted}" FontSize="11" />
               <TextBlock x:Name="TemperatureValue" DockPanel.Dock="Right" TextAlignment="Right"
                          Foreground="{StaticResource Text}" FontSize="11" />
             </DockPanel>
@@ -218,7 +231,7 @@
                     LargeChange="500" Margin="0,0,0,8" ValueChanged="OnDevelopChanged" />
 
             <DockPanel Margin="0,0,0,2">
-              <TextBlock Text="Matiz" Foreground="{StaticResource Muted}" FontSize="11" />
+              <TextBlock Text="{loc:Loc Tint}" Foreground="{StaticResource Muted}" FontSize="11" />
               <TextBlock x:Name="TintValue" DockPanel.Dock="Right" TextAlignment="Right"
                          Foreground="{StaticResource Text}" FontSize="11" />
             </DockPanel>
@@ -226,33 +239,43 @@
                     LargeChange="10" Margin="0,0,0,8" ValueChanged="OnDevelopChanged" />
 
             <DockPanel Margin="0,0,0,2">
-              <TextBlock Text="Saturación" Foreground="{StaticResource Muted}" FontSize="11" />
+              <TextBlock Text="{loc:Loc Saturation}" Foreground="{StaticResource Muted}" FontSize="11" />
               <TextBlock x:Name="SaturationValue" DockPanel.Dock="Right" TextAlignment="Right"
                          Foreground="{StaticResource Text}" FontSize="11" />
             </DockPanel>
             <Slider x:Name="SaturationSlider" Minimum="-100" Maximum="100" SmallChange="1"
                     LargeChange="10" Margin="0,0,0,10" ValueChanged="OnDevelopChanged" />
 
-            <TextBlock Text="Curva" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,0,0,4" />
+            <TextBlock Text="{loc:Loc Curve}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,0,0,4" />
             <controls:CurveEditor x:Name="CurveBox" Height="210" Changed="OnCurveChanged" />
-            <TextBlock Text="Arrastra un punto. Clic agrega, clic derecho quita."
+            <TextBlock Text="{loc:Loc CurveHint}"
                        Foreground="{StaticResource Muted}" FontSize="10" TextWrapping="Wrap"
                        Margin="0,6,0,0" />
 
-            <Button Content="Restablecer" Click="OnResetDevelopClick" HorizontalAlignment="Left"
+            <WrapPanel Margin="0,14,0,0">
+              <Button Content="{loc:Loc CopyDevelop}" Click="OnCopyDevelopClick" Margin="0,0,6,4"
+                      ToolTip="{loc:Loc Tip_CopyDevelop}" />
+              <Button x:Name="PasteDevelopButton" Content="{loc:Loc PasteDevelop}" Click="OnPasteDevelopClick"
+                      IsEnabled="False" Margin="0,0,6,4"
+                      ToolTip="{loc:Loc Tip_PasteDevelop}" />
+              <Button Content="{loc:Loc ApplyDevelop}" Click="OnApplyDevelopClick" Margin="0,0,0,4"
+                      ToolTip="{loc:Loc Tip_ApplyDevelop}" />
+            </WrapPanel>
+
+            <Button Content="{loc:Loc Reset}" Click="OnResetDevelopClick" HorizontalAlignment="Left"
                     Margin="0,12,0,0" />
-            <Button Content="Exportar JPEG…" Click="OnExportClick" HorizontalAlignment="Left"
+            <Button Content="{loc:Loc ExportJpeg}" Click="OnExportClick" HorizontalAlignment="Left"
                     Margin="0,6,0,0" />
 
             <TextBlock x:Name="DevelopNote" Foreground="{StaticResource Muted}" FontSize="10"
                        TextWrapping="Wrap" Margin="0,10,0,0"
-                       Text="Vista previa a tamaño de pantalla. El JPEG se exporta a tamaño completo." />
+                       Text="{loc:Loc DevelopNoteDefault}" />
           </StackPanel>
         </ScrollViewer>
       </Border>
 
       <TextBlock Grid.Row="1" Grid.Column="0" x:Name="GridHint"
-                 Text="Abre una carpeta con «Abrir carpeta…» o arrástrala aquí"
+                 Text="{loc:Loc GridHint}"
                  Foreground="#7A7A7A" FontSize="14"
                  HorizontalAlignment="Center" VerticalAlignment="Center" />
     </Grid>
@@ -262,16 +285,16 @@
             Background="#252525" BorderBrush="#3C3C3C" BorderThickness="1"
             Visibility="Collapsed" Panel.ZIndex="20">
       <StackPanel>
-        <TextBlock Text="Sugerencias de la IA (en inglés)" Foreground="{StaticResource Text}"
+        <TextBlock Text="{loc:Loc AiTitle}" Foreground="{StaticResource Text}"
                    FontWeight="SemiBold" />
         <TextBlock x:Name="AiNote" Foreground="{StaticResource Muted}" FontSize="11"
                    TextWrapping="Wrap" Margin="0,4,0,8" />
         <ListBox x:Name="AiList" Height="140" Margin="0,0,0,8"
                  Background="#1C1C1C" BorderThickness="0" />
         <StackPanel Orientation="Horizontal">
-          <Button x:Name="AiAddButton" Content="Agregar todas" Click="OnAiAddClick"
+          <Button x:Name="AiAddButton" Content="{loc:Loc AiAddAll}" Click="OnAiAddClick"
                   IsEnabled="False" Focusable="False" />
-          <Button Content="Cerrar" Click="OnAiCloseClick" Margin="6,0,0,0" Focusable="False" />
+          <Button Content="{loc:Loc Close}" Click="OnAiCloseClick" Margin="6,0,0,0" Focusable="False" />
         </StackPanel>
       </StackPanel>
     </Border>
@@ -285,36 +308,36 @@
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
 
-        <StackPanel Grid.Column="0" Orientation="Horizontal">
-          <TextBlock x:Name="FileNameText" Text="Ninguna carpeta"
+        <StackPanel Grid.Column="0" Orientation="Horizontal" ClipToBounds="True">
+          <TextBlock x:Name="FileNameText" Text="{loc:Loc NoFolder}"
                      Foreground="{StaticResource Text}" Margin="0,0,14,0"
                      MaxWidth="380" TextTrimming="CharacterEllipsis" />
           <TextBlock x:Name="CameraText" Text="" Foreground="{StaticResource Muted}" Margin="0,0,14,0" />
           <TextBlock x:Name="ExifText" Text="" Foreground="{StaticResource Muted}" Margin="0,0,14,0"
-                     MaxWidth="420" TextTrimming="CharacterEllipsis" />
+                     MaxWidth="260" TextTrimming="CharacterEllipsis" />
           <TextBlock x:Name="SizeText" Text="" Foreground="{StaticResource Muted}"
                      MaxWidth="320" TextTrimming="CharacterEllipsis" />
 
           <Border Width="1" Background="#3C3C3C" Margin="10,4" />
-          <TextBlock Text="Color" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
+          <TextBlock Text="{loc:Loc ColorLabel}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" />
           <Button Width="18" Height="16" Padding="0" Margin="0,0,4,0" BorderThickness="0"
                   Background="#D64045" Tag="red" Click="OnColorClick" Focusable="False"
-                  ToolTip="Rojo para la selección" />
+                  ToolTip="{loc:Loc Tip_Red}" />
           <Button Width="18" Height="16" Padding="0" Margin="0,0,4,0" BorderThickness="0"
                   Background="#E0B34A" Tag="yellow" Click="OnColorClick" Focusable="False"
-                  ToolTip="Amarillo para la selección" />
+                  ToolTip="{loc:Loc Tip_Yellow}" />
           <Button Width="18" Height="16" Padding="0" Margin="0,0,4,0" BorderThickness="0"
                   Background="#5AAA64" Tag="green" Click="OnColorClick" Focusable="False"
-                  ToolTip="Verde para la selección" />
+                  ToolTip="{loc:Loc Tip_Green}" />
           <Button Width="18" Height="16" Padding="0" Margin="0,0,4,0" BorderThickness="0"
                   Background="#4A90E2" Tag="blue" Click="OnColorClick" Focusable="False"
-                  ToolTip="Azul para la selección" />
+                  ToolTip="{loc:Loc Tip_Blue}" />
           <Button Width="18" Height="16" Padding="0" Margin="0,0,4,0" BorderThickness="0"
                   Background="#A06EC8" Tag="purple" Click="OnColorClick" Focusable="False"
-                  ToolTip="Violeta para la selección" />
+                  ToolTip="{loc:Loc Tip_Purple}" />
           <Button Content="—" Width="24" Height="16" Padding="0" Margin="0"
                   BorderThickness="0" Tag="" Click="OnColorClick" Focusable="False"
-                  ToolTip="Sin color para la selección" />
+                  ToolTip="{loc:Loc Tip_NoColor}" />
         </StackPanel>
 
         <StackPanel x:Name="ProgressArea" Grid.Column="1" Orientation="Horizontal"
@@ -324,7 +347,7 @@
           <ProgressBar x:Name="IndexBar" Width="120" Height="6" Minimum="0" Value="0"
                        Foreground="{StaticResource Accent}" Background="#2E2E2E" BorderThickness="0"
                        VerticalAlignment="Center" />
-          <Button x:Name="CancelButton" Content="Cancelar" Click="OnCancelClick"
+          <Button x:Name="CancelButton" Content="{loc:Loc Cancel}" Click="OnCancelClick"
                   Margin="8,0,0,0" Padding="8,2" />
         </StackPanel>
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 LightSeeAI contributors
 
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows;
@@ -227,6 +228,50 @@ public static class DevelopTest
 
         Check("ventana: panel visible", window.DevelopPanelForTest, "panel a la vista");
 
+        // Copiar los ajustes de esta foto.
+        window.CopyDevelopForTest();
+        Check("ventana: copia ajustes",
+            window.DevelopClipboardForTest is { } copy && Math.Abs(copy.Exposure - 1.25) < 0.001,
+            string.Create(CultureInfo.InvariantCulture,
+                $"{window.DevelopClipboardForTest?.Exposure ?? 0:0.00} EV"));
+
+        // Aplicar a otra foto de la selección, sin perder sus marcas.
+        string other = Path.Combine(Path.GetDirectoryName(jpeg)!, "otra.jpg");
+        File.Copy(jpeg, other, overwrite: true);
+        XmpSidecar.Write(other, new XmpMarks(4, "red", new[] { "otra" }),
+            new DevelopSettings { Exposure = -1.0 });
+
+        int failed = -1;
+        RunOnWindow(window, async () =>
+        {
+            failed = await window.ApplyDevelopToSelectionForTestAsync(new[] { jpeg, other });
+        });
+
+        var applied = XmpSidecar.ReadDevelop(other);
+        var keptMarks = XmpSidecar.Read(other);
+
+        Check("selección: aplica los ajustes",
+            failed == 0 && applied is not null && Math.Abs(applied.Exposure - 1.25) < 0.001,
+            applied is null
+                ? "no se pudo leer"
+                : string.Create(CultureInfo.InvariantCulture, $"{applied.Exposure:0.00} EV, {failed} fallaron"));
+
+        Check("selección: conserva las marcas",
+            keptMarks is not null && keptMarks.Rating == 4 && keptMarks.Color == "red",
+            keptMarks is null ? "se perdieron" : $"{keptMarks.Rating} estrellas, «{keptMarks.Color}»");
+
+        // Pegar: se cambia el .xmp de esta foto y se vuelve a abrir.
+        XmpSidecar.Write(jpeg, new XmpMarks(3, "green", new[] { "prueba" }), DevelopSettings.Default);
+        RunOnWindow(window, () => window.OpenAsync(jpeg));
+        window.PasteDevelopForTest();
+
+        var pasted = XmpSidecar.ReadDevelop(jpeg);
+        Check("ventana: pega ajustes",
+            pasted is not null && Math.Abs(pasted.Exposure - 1.25) < 0.001,
+            pasted is null
+                ? "no se pudo leer"
+                : string.Create(CultureInfo.InvariantCulture, $"{pasted.Exposure:0.00} EV"));
+
         window.Close();
         XmpSidecar.Write(jpeg, new XmpMarks(0, "", Array.Empty<string>()), DevelopSettings.Default);
     }
@@ -291,6 +336,27 @@ public static class DevelopTest
     {
         Log.AppendLine((ok ? "PASA  " : "FALLA ") + name.PadRight(34) + detail);
         if (!ok) _failures++;
+    }
+
+    /// <summary>Corre una tarea en el hilo de la ventana y espera a que termine.</summary>
+    private static void RunOnWindow(MainWindow window, Func<Task> action)
+    {
+        var done = new TaskCompletionSource();
+
+        window.Dispatcher.InvokeAsync(async () =>
+        {
+            try
+            {
+                await action();
+                done.SetResult();
+            }
+            catch (Exception ex)
+            {
+                done.SetException(ex);
+            }
+        });
+
+        Wait(done.Task);
     }
 
     private static void Wait(Task task)

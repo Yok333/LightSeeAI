@@ -5,6 +5,7 @@
 Catálogo y revelado de fotos para Windows, con IA local.
 
 - Gratis y de código abierto (GPL-3.0).
+- Interfaz en inglés, con opción de cambiarla al español en la misma ventana.
 - Todo local: las fotos y la IA no salen del equipo.
 - Estado: fase 1 completa y el primer tramo de la fase 2 (revelado). Medido con
   50 000 fotos: lista en 0,73 s, rueda a 13 ms por fila y arranque en menos de 3 s.
