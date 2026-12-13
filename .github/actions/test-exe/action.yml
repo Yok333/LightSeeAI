@@ -1,0 +1,40 @@
+name: Pruebas del ejecutable
+description: Corre las pruebas sin ventana y falla si alguna no pasa.
+
+inputs:
+  exe:
+    description: Ruta del ejecutable ya compilado.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Probar
+      shell: pwsh
+      run: |
+        $exe = "${{ inputs.exe }}"
+        if (-not (Test-Path $exe)) { Write-Error "No está el ejecutable: $exe"; exit 1 }
+
+        # Cada prueba recibe el informe al final; alguna pide una carpeta antes.
+        $tests = @(
+          @{ Name = "catalogtest"; Extra = @() },
+          @{ Name = "foldertest";  Extra = @() },
+          @{ Name = "developtest"; Extra = @() },
+          @{ Name = "cachetest";   Extra = @() },
+          @{ Name = "xmpcheck";    Extra = @((Join-Path $env:RUNNER_TEMP "xmpcheck")) }
+        )
+
+        $failed = $false
+        foreach ($test in $tests) {
+          $log = Join-Path $env:RUNNER_TEMP "$($test.Name).txt"
+          Write-Host "== $($test.Name)"
+          $arguments = @("--" + $test.Name) + $test.Extra + $log
+
+          # Es un programa de ventana: & no espera, Start-Process -Wait sí.
+          $process = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru -NoNewWindow
+          $code = $process.ExitCode
+          if (Test-Path $log) { Get-Content $log }
+          if ($code -ne 0) { Write-Host "FALLA $($test.Name) (codigo $code)"; $failed = $true }
+        }
+
+        if ($failed) { exit 1 }

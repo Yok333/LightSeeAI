@@ -1,0 +1,52 @@
+name: Mejora
+description: Pedir una función nueva o un cambio de comportamiento.
+title: "[Mejora] "
+labels: ["mejora"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Antes de pedir, mirá `ROADMAP.md`. Puede estar ya en la lista.
+
+  - type: textarea
+    id: problema
+    attributes:
+      label: Qué querés hacer
+      description: Describí la tarea, no la solución.
+      placeholder: "Quiero pasar 400 fotos a JPEG con el mismo ajuste."
+    validations:
+      required: true
+
+  - type: textarea
+    id: hoy
+    attributes:
+      label: Cómo lo resolvés hoy
+      placeholder: "Exporto de a una foto y tardo una hora."
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: Cómo lo imaginas
+      description: Si tenés una idea de la pantalla o del atajo, contala.
+    validations:
+      required: false
+
+  - type: input
+    id: uso
+    attributes:
+      label: Cuántas fotos y qué cámara
+      placeholder: "2 000 fotos por sesión, Sony A7 III"
+
+  - type: checkboxes
+    id: reglas
+    attributes:
+      label: Reglas del proyecto
+      options:
+        - label: La función puede correr sin nube y sin enviar fotos afuera.
+          required: true
+        - label: La función no modifica el archivo original.
+          required: true
+        - label: Leí `ROADMAP.md` y no está ya en la lista.
+          required: true

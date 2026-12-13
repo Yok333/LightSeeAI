@@ -1,0 +1,48 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Compilar autocontenido
+        run: dotnet publish src/LightSeeAI/LightSeeAI.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false -o dist/LightSeeAI-win-x64
+
+      - uses: ./.github/actions/test-exe
+        with:
+          exe: dist\LightSeeAI-win-x64\LightSeeAI.exe
+
+      - name: Comprimir
+        shell: pwsh
+        run: |
+          Copy-Item LICENSE   dist\LightSeeAI-win-x64\
+          Copy-Item README.md dist\LightSeeAI-win-x64\
+          Compress-Archive -Path dist\LightSeeAI-win-x64 -DestinationPath dist\LightSeeAI-win-x64.zip
+
+          $hash = (Get-FileHash dist\LightSeeAI-win-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  LightSeeAI-win-x64.zip" | Set-Content dist\LightSeeAI-win-x64.zip.sha256 -NoNewline
+          Write-Host "zip: $((Get-Item dist\LightSeeAI-win-x64.zip).Length / 1MB) MB"
+          Write-Host "sha256: $hash"
+
+      - name: Publicar
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/LightSeeAI-win-x64.zip
+            dist/LightSeeAI-win-x64.zip.sha256
+          generate_release_notes: true

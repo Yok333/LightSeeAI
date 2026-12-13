@@ -1,0 +1,31 @@
+# Compilación
+bin/
+obj/
+dist/
+[Dd]ebug/
+[Rr]elease/
+publish/
+*.binlog
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Pruebas
+TestResults/
+*.trx
+*.coverage
+coverage/
+
+# Herramientas locales
+.freebuff/
+.vscode/
+.idea/
+
+# Sistema
+Thumbs.db
+desktop.ini
+.DS_Store

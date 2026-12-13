@@ -1,0 +1,30 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Compilar
+        run: dotnet build src/LightSeeAI/LightSeeAI.csproj -c Release -p:NuGetAudit=false
+
+      - uses: ./.github/actions/test-exe
+        with:
+          exe: src\LightSeeAI\bin\Release\net8.0-windows\win-x64\LightSeeAI.exe
