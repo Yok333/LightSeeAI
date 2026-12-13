@@ -1,20 +1,20 @@
-﻿# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 LightSeeAI contributors
 
 <#
 .SYNOPSIS
-Desinstala LightSeeAI.
+Uninstalls LightSeeAI.
 
 .DESCRIPTION
-Borra el programa y los accesos directos. Después pregunta si borrar también
-el catálogo y la caché. Con -KeepData no pregunta y los conserva. Con
--PurgeData los borra sin preguntar.
+Deletes the program and the shortcuts. Then it asks whether to delete the
+catalog and the cache too. With -KeepData it does not ask and keeps them.
+With -PurgeData it deletes them without asking.
 
 .PARAMETER KeepData
-Conserva el catálogo, las palabras clave y la caché.
+Keeps the catalog, the keywords and the cache.
 
 .PARAMETER PurgeData
-Borra el catálogo y la caché sin preguntar.
+Deletes the catalog and the cache without asking.
 #>
 [CmdletBinding()]
 param(
@@ -31,17 +31,17 @@ $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
 if ($KeepData -and $PurgeData) {
-    throw "Elegí uno: -KeepData o -PurgeData."
+    throw "Choose one: -KeepData or -PurgeData."
 }
 
 if (Get-Process -Name LightSeeAI -ErrorAction SilentlyContinue) {
-    throw "LightSeeAI está abierto. Cerralo y volvé a ejecutar el desinstalador."
+    throw "LightSeeAI is open. Close it and run the uninstaller again."
 }
 
 foreach ($path in @($Destination, $StartMenuFolder)) {
     if (Test-Path $path) {
         Remove-Item $path -Recurse -Force
-        Write-Host "Borrado: $path"
+        Write-Host "Deleted: $path"
     }
 }
 
@@ -49,28 +49,28 @@ if ($Desktop) {
     $link = Join-Path $Desktop 'LightSeeAI.lnk'
     if (Test-Path $link) {
         Remove-Item $link -Force
-        Write-Host "Borrado: $link"
+        Write-Host "Deleted: $link"
     }
 }
 
 if (Test-Path $DataDir) {
-    $borrar = $false
+    $remove = $false
 
     if ($PurgeData) {
-        $borrar = $true
+        $remove = $true
     }
     elseif (-not $KeepData) {
-        $answer = Read-Host "¿Borrar también el catálogo y la caché en $DataDir? (s/N)"
-        $borrar = $answer -match '^(s|si|sí|y|yes)$'
+        $answer = Read-Host "Delete the catalog and the cache in $DataDir too? (y/N)"
+        $remove = $answer -match '^(s|si|sí|y|yes)$'
     }
 
-    if ($borrar) {
+    if ($remove) {
         Remove-Item $DataDir -Recurse -Force
-        Write-Host "Borrado: $DataDir"
+        Write-Host "Deleted: $DataDir"
     }
     else {
-        Write-Host "Se conservan los datos en $DataDir"
+        Write-Host "Data kept in $DataDir"
     }
 }
 
-Write-Host "LightSeeAI quedó desinstalado."
+Write-Host "LightSeeAI is uninstalled."

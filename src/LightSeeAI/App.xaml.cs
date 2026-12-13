@@ -171,6 +171,20 @@ public partial class App : Application
             return;
         }
 
+        // Aviso de archivo existente: LightSeeAI.exe --render-exists <salida.png>
+        if (e.Args.Length >= 2 && e.Args[0] == "--render-exists")
+        {
+            Finish(RenderShot.RunExportExists(e.Args[1]));
+            return;
+        }
+
+        // Con el carrusel de abajo: LightSeeAI.exe --render-strip <carpeta> <salida.png>
+        if (e.Args.Length >= 3 && e.Args[0] == "--render-strip")
+        {
+            Finish(RenderShot.RunFilmstrip(e.Args[1], e.Args[2]));
+            return;
+        }
+
         // Etiquetado con IA: LightSeeAI.exe --aitest <foto> <salida.txt>
         if (e.Args.Length >= 3 && e.Args[0] == "--aitest")
         {

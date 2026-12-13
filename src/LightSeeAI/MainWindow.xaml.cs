@@ -18,7 +18,7 @@ namespace LightSeeAI;
 
 public partial class MainWindow : Window
 {
-    private const double TileSlot = 174;
+    private const double TileSlot = 176;
 
     /// <summary>Todas las rutas de la carpeta, en orden. Solo texto.</summary>
     private readonly List<string> _allPaths = new();
@@ -201,7 +201,12 @@ public partial class MainWindow : Window
     private void SetLanguageBox()
     {
         _languageReady = false;
-        LanguageBox.SelectedIndex = Localization.Current.Language == UiLanguage.Spanish ? 1 : 0;
+        LanguageBox.SelectedIndex = Localization.Current.Language switch
+        {
+            UiLanguage.Spanish => 1,
+            UiLanguage.Swedish => 2,
+            _ => 0,
+        };
         _languageReady = true;
     }
 
@@ -209,8 +214,12 @@ public partial class MainWindow : Window
     {
         if (!_languageReady) return;
 
-        Localization.Current.SetLanguage(
-            LanguageBox.SelectedIndex == 1 ? UiLanguage.Spanish : UiLanguage.English);
+        Localization.Current.SetLanguage(LanguageBox.SelectedIndex switch
+        {
+            1 => UiLanguage.Spanish,
+            2 => UiLanguage.Swedish,
+            _ => UiLanguage.English,
+        });
 
         // Los textos de XAML se actualizan solos; estos los escribe el código.
         PopulateFilters();
@@ -608,7 +617,7 @@ public partial class MainWindow : Window
     private void RebuildRows()
     {
         double width = GridList.ActualWidth > 0 ? GridList.ActualWidth : 1200;
-        int columns = Math.Max(1, (int)((width - 12) / TileSlot));
+        int columns = Math.Max(1, (int)((width - 22) / TileSlot));
 
         if (columns == _columns && _rows.Count > 0) return;
         _columns = columns;
@@ -1057,6 +1066,7 @@ public partial class MainWindow : Window
         _columns = -1;
         RebuildRows();
         UpdateStatus();
+        UpdateFilmStrip(force: true);
     }
 
     /// <summary>Después de filtrar, la selección sigue solo con lo que se ve.</summary>
@@ -1200,11 +1210,143 @@ public partial class MainWindow : Window
         if (photo is not null) _items[photo.Path] = photo;   // vive aunque su fila salga de pantalla
     }
 
-    /// <summary>Pinta la selección en la cuadrícula y en la barra de estado.</summary>
+    /// <summary>Pinta la selección en la cuadrícula, el carrusel y la barra de estado.</summary>
     private void RefreshVisuals()
     {
         SyncSelection();
         UpdateStatus();
+        UpdateFilmStrip();
+    }
+
+    // ------------------------------------------------------------- carrusel
+
+    /// <summary>Cuántas fotos lleva el carrusel alrededor de la abierta.</summary>
+    private const int StripWindow = 60;
+
+    private readonly List<FilmstripItem> _strip = new();
+    private int _stripStart = -1;
+    private int _stripVersion;
+
+    /// <summary>Para las pruebas: muestra el carrusel, como si se tocara su botón.</summary>
+    internal void ShowFilmstripForTest()
+    {
+        FilmButton.IsChecked = true;
+        OnFilmToggle(FilmButton, new RoutedEventArgs());
+
+        // Sin esperar al hilo de fondo: la captura sale en el acto.
+        foreach (var item in _strip)
+        {
+            if (item.Thumb is null && ThumbnailCache.TryLoad(item.Path, out var bitmap) && bitmap is not null)
+            {
+                item.Thumb = bitmap;
+            }
+        }
+
+        UpdateLayout();
+    }
+
+    private void OnFilmToggle(object sender, RoutedEventArgs e)
+    {
+        bool show = FilmButton.IsChecked == true;
+        FilmStripBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+
+        if (show) UpdateFilmStrip(force: true);
+    }
+
+    /// <summary>
+    /// Llena el carrusel con las fotos cerca de la abierta y carga sus miniaturas.
+    /// Solo vive una ventana de fotos, no toda la carpeta.
+    /// </summary>
+    private void UpdateFilmStrip(bool force = false)
+    {
+        if (FilmStripBar.Visibility != Visibility.Visible) return;
+
+        if (_paths.Count == 0)
+        {
+            _strip.Clear();
+            _stripStart = -1;
+            FilmStrip.ItemsSource = null;
+            return;
+        }
+
+        int index = _selectedIndex;
+        if (index < 0) index = IndexOfPath(_currentPath ?? "");
+        if (index < 0) index = 0;
+
+        int start = Math.Max(0, index - StripWindow / 2);
+        int end = Math.Min(_paths.Count, start + StripWindow);
+        start = Math.Max(0, end - StripWindow);
+
+        if (force || _stripStart != start || _strip.Count != end - start)
+        {
+            _stripStart = start;
+            _strip.Clear();
+
+            for (int i = start; i < end; i++) _strip.Add(new FilmstripItem(_paths[i]));
+
+            FilmStrip.ItemsSource = null;
+            FilmStrip.ItemsSource = _strip;
+
+            LoadStripThumbs(_strip.ToArray(), ++_stripVersion);
+        }
+
+        FilmstripItem? current = index >= start && index < _strip.Count ? _strip[index - start] : null;
+
+        foreach (var item in _strip) item.IsCurrent = ReferenceEquals(item, current);
+        if (current is not null) FilmStrip.ScrollIntoView(current);
+    }
+
+    /// <summary>Miniaturas del carrusel desde la caché, sin frenar la ventana.</summary>
+    private void LoadStripThumbs(FilmstripItem[] items, int version)
+    {
+        Task.Run(() =>
+        {
+            foreach (var item in items)
+            {
+                if (version != _stripVersion) return;
+
+                if (!ThumbnailCache.TryLoad(item.Path, out var bitmap) || bitmap is null) continue;
+
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (version == _stripVersion) item.Thumb = bitmap;
+                });
+            }
+        });
+    }
+
+    private void OnFilmStripMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (FindStripItem(e.OriginalSource as DependencyObject) is not { } item) return;
+
+        e.Handled = true;
+
+        var photo = ItemFor(item.Path);
+
+        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0) Toggle(photo);
+        else Select(photo);
+
+        // En la vista de una foto, un clic la abre; en la cuadrícula, dos clics.
+        if (!_gridMode || e.ClickCount == 2)
+        {
+            _ = OpenAsync(item.Path);
+            return;
+        }
+
+        int row = _selectedIndex / Math.Max(1, _columns);
+        if (row >= 0 && row < _rows.Count) GridList.ScrollIntoView(_rows[row]);
+        GridList.Focus();
+    }
+
+    private static FilmstripItem? FindStripItem(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is FrameworkElement { DataContext: FilmstripItem item }) return item;
+            source = VisualTreeHelper.GetParent(source);
+        }
+
+        return null;
     }
 
     /// <summary>Primera foto seleccionada que todavía está en la lista.</summary>
@@ -1583,6 +1725,7 @@ public partial class MainWindow : Window
 
         GridList.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
         Viewer.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
+        ZoomGroup.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
 
         DevelopPanel.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
         DevelopPanel.IsEnabled = _currentPath is not null;
@@ -1590,6 +1733,7 @@ public partial class MainWindow : Window
         UpdateGridHint();
         UpdateZoomLabel();
         UpdateStatus();
+        UpdateFilmStrip();
 
         if (grid) ScheduleVisibleUpdate();
     }
@@ -1842,18 +1986,34 @@ public partial class MainWindow : Window
 
         var dialog = new SaveFileDialog
         {
-            Title = "Exportar JPEG",
+            Title = L.Get("ExportTitle"),
             Filter = "JPEG (*.jpg)|*.jpg",
             DefaultExt = ".jpg",
             AddExtension = true,
+            OverwritePrompt = false,   // la opción de no pisar la da la app
             FileName = Path.GetFileNameWithoutExtension(_currentPath) + ".jpg",
             InitialDirectory = Path.GetDirectoryName(_currentPath),
         };
 
         if (dialog.ShowDialog(this) != true) return;
 
+        if (dialog.FileName.Trim().Length == 0) return;
+
         string source = _currentPath;
         string target = dialog.FileName;
+
+        // Guardar en otro formato nunca pisa en silencio: elige entre conservar
+        // las dos fotos o reemplazar la que ya está.
+        if (File.Exists(target))
+        {
+            string folder = Path.GetDirectoryName(target) ?? Path.GetDirectoryName(source)!;
+            string free = JpegExporter.FreeName(folder, Path.GetFileNameWithoutExtension(target));
+
+            var choice = ExportExistsDialog.Ask(this, Path.GetFileName(target), Path.GetFileName(free));
+
+            if (choice == ExportExistsChoice.Cancel) return;
+            if (choice == ExportExistsChoice.KeepBoth) target = free;
+        }
         var settings = _develop;
         var watch = Stopwatch.StartNew();
 
@@ -1895,7 +2055,7 @@ public partial class MainWindow : Window
 
         SaveDevelop();   // la foto a la vista puede tener ajustes sin guardar
 
-        var dialog = new OpenFolderDialog { Title = "Exportar la selección a…" };
+        var dialog = new OpenFolderDialog { Title = L.Get("ExportSelTitle") };
         if (dialog.ShowDialog(this) != true) return;
 
         string folder = dialog.FolderName;
@@ -1925,7 +2085,7 @@ public partial class MainWindow : Window
 
                 foreach (string path in paths)
                 {
-                    string target = FreeName(folder, Path.GetFileNameWithoutExtension(path));
+                    string target = JpegExporter.FreeName(folder, Path.GetFileNameWithoutExtension(path));
 
                     try
                     {
@@ -1960,19 +2120,6 @@ public partial class MainWindow : Window
 
         MessageBox.Show(this, message, "LightSeeAI", MessageBoxButton.OK,
             failed == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
-    }
-
-    /// <summary>Nombre libre en la carpeta: «foto.jpg», «foto_2.jpg»…</summary>
-    private static string FreeName(string folder, string name)
-    {
-        string target = Path.Combine(folder, name + ".jpg");
-
-        for (int i = 2; File.Exists(target); i++)
-        {
-            target = Path.Combine(folder, $"{name}_{i}.jpg");
-        }
-
-        return target;
     }
 
     /// <summary>Renombra la selección con un nombre base y un número.</summary>

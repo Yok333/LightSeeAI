@@ -33,7 +33,33 @@ public static class RenderShot
         }
     }
 
+    /// <summary>Dibuja el aviso de archivo existente, para revisar sus botones.</summary>
+    public static int RunExportExists(string pngPath)
+    {
+        try
+        {
+            var dialog = ExportExistsDialog.CreateForTest("IMG_0001.jpg", "IMG_0001_2.jpg");
+            dialog.Show();
+            dialog.UpdateLayout();
+            Save(dialog, pngPath);
+            dialog.Close();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            File.WriteAllText(pngPath + ".error.txt", ex.ToString());
+            return 1;
+        }
+    }
+
     public static int RunFolder(string folder, string pngPath, string? search = null)
+        => RunStrip(folder, pngPath, search, strip: false);
+
+    /// <summary>Igual que RunFolder, con el carrusel de abajo a la vista.</summary>
+    public static int RunFilmstrip(string folder, string pngPath)
+        => RunStrip(folder, pngPath, null, strip: true);
+
+    private static int RunStrip(string folder, string pngPath, string? search, bool strip)
     {
         try
         {
@@ -43,6 +69,7 @@ public static class RenderShot
             window.LoadFolderForTest(folder);
 
             if (!string.IsNullOrEmpty(search)) window.SearchForTest(search);
+            if (strip) window.ShowFilmstripForTest();
 
             window.UpdateLayout();
             Save(window, pngPath);

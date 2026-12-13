@@ -39,6 +39,7 @@ public static class DevelopTest
             TestXmp(jpeg);
             TestPipeline();
             TestExport(jpeg, work);
+            TestExportKeepsBoth(jpeg, work);
             TestWindow(jpeg, database);
         }
         catch (Exception ex)
@@ -179,6 +180,30 @@ public static class DevelopTest
             first is null || second is null ? "sin datos" : $"{Mean(first):F0} → {Mean(second):F0}");
 
         Log.AppendLine($"      exportar dos veces: {watch.ElapsedMilliseconds} ms");
+    }
+
+    /// <summary>Guardar en otro formato no pisa: la segunda foto va a un nombre libre.</summary>
+    private static void TestExportKeepsBoth(string source, string work)
+    {
+        string sample = Path.Combine(Path.GetTempPath(), "sample40d.CR2");
+        string photo = File.Exists(sample) ? sample : source;
+
+        string first = JpegExporter.FreeName(work, "doble");
+        JpegExporter.Export(photo, DevelopSettings.Default, first);
+
+        string second = JpegExporter.FreeName(work, "doble");
+        JpegExporter.Export(photo, DevelopSettings.Default, second);
+
+        string third = JpegExporter.FreeName(work, "doble");
+
+        Check("exportar: no pisa, elige otro nombre",
+            first.EndsWith("doble.jpg") && second.EndsWith("doble_2.jpg") && third.EndsWith("doble_3.jpg"),
+            $"{Path.GetFileName(first)}, {Path.GetFileName(second)}, {Path.GetFileName(third)}");
+
+        Check("exportar: quedan las dos fotos",
+            File.Exists(first) && File.Exists(second) &&
+            new FileInfo(first).Length > 0 && new FileInfo(second).Length > 0,
+            $"{new FileInfo(first).Length} y {new FileInfo(second).Length} bytes");
     }
 
     /// <summary>La ventana lee los ajustes del .xmp y muestra la vista previa.</summary>

@@ -31,4 +31,20 @@ public static class JpegExporter
         // Reemplazo al final: si algo falla, no queda un JPEG a medias.
         File.Move(temp, targetPath, overwrite: true);
     }
+
+    /// <summary>
+    /// Nombre libre para exportar sin pisar otra foto: «foto.jpg», «foto_2.jpg»,
+    /// «foto_3.jpg»… Devuelve la ruta completa.
+    /// </summary>
+    public static string FreeName(string folder, string name)
+    {
+        string target = Path.Combine(folder, name + ".jpg");
+
+        for (int i = 2; File.Exists(target); i++)
+        {
+            target = Path.Combine(folder, $"{name}_{i}.jpg");
+        }
+
+        return target;
+    }
 }

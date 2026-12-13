@@ -1,29 +1,29 @@
-﻿# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 LightSeeAI contributors
 
 <#
 .SYNOPSIS
-Instala LightSeeAI en el equipo, sin instalador externo.
+Installs LightSeeAI on this computer, with no external installer.
 
 .DESCRIPTION
-Copia la versión publicada a %LOCALAPPDATA%\Programs\LightSeeAI y crea dos
-accesos directos: en el menú Inicio y en el escritorio. Si ya había una
-versión instalada, la reemplaza. No toca el catálogo ni la caché.
+Copies the published version to %LOCALAPPDATA%\Programs\LightSeeAI and creates
+two shortcuts: one in the Start menu and one on the desktop. If an older
+version is installed, it replaces it. It does not touch the catalog or the cache.
 
-Ejecutalo desde la carpeta descomprimida del zip:
+Run it from the unzipped folder:
   powershell -ExecutionPolicy Bypass -File .\installer\install.ps1
 
-O indicá la carpeta publicada:
-  .\install.ps1 -Source C:\ruta\LightSeeAI-win-x64
+Or point to the published folder:
+  .\install.ps1 -Source C:\path\LightSeeAI-win-x64
 
 .PARAMETER Source
-Carpeta con LightSeeAI.exe. Por defecto, la carpeta del script.
+Folder with LightSeeAI.exe. Default: the folder of this script.
 
 .PARAMETER Destination
-Carpeta del programa. Por defecto, %LOCALAPPDATA%\Programs\LightSeeAI.
+Program folder. Default: %LOCALAPPDATA%\Programs\LightSeeAI.
 
 .PARAMETER NoShortcuts
-No crea accesos directos.
+Do not create shortcuts.
 #>
 [CmdletBinding()]
 param(
@@ -40,11 +40,11 @@ try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
 $exe = Join-Path $Source 'LightSeeAI.exe'
 if (-not (Test-Path $exe)) {
-    throw "No encontré LightSeeAI.exe en $Source. Ejecutá el script desde la carpeta descomprimida, o pasá -Source <carpeta>."
+    throw "I could not find LightSeeAI.exe in $Source. Run this script from the unzipped folder, or pass -Source <folder>."
 }
 
 if (Get-Process -Name LightSeeAI -ErrorAction SilentlyContinue) {
-    throw "LightSeeAI está abierto. Cerralo y volvé a ejecutar el instalador."
+    throw "LightSeeAI is open. Close it and run the installer again."
 }
 
 if (Test-Path $Destination) {
@@ -53,12 +53,12 @@ if (Test-Path $Destination) {
 
 New-Item -ItemType Directory -Path $Destination -Force | Out-Null
 
-# Copia la versión publicada, sin scripts ni zips.
+# Copy the published version, without scripts or zips.
 Get-ChildItem -Path $Source -Force |
     Where-Object { $_.Name -notin @('installer', '.git', 'obj', 'bin') -and $_.Extension -ne '.zip' } |
     Copy-Item -Destination $Destination -Recurse -Force
 
-# Quita la marca de archivo descargado, para que Windows no frene el programa.
+# Remove the downloaded-file mark, so Windows does not slow the program down.
 Get-ChildItem -Path $Destination -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
 
 if (-not $NoShortcuts) {
@@ -72,7 +72,7 @@ if (-not $NoShortcuts) {
         $link.TargetPath = $target
         $link.WorkingDirectory = $Destination
         $link.IconLocation = "$target,0"
-        $link.Description = 'Catálogo y revelado de fotos'
+        $link.Description = 'Photo catalog and develop'
         $link.Save()
     }
 
@@ -83,8 +83,8 @@ if (-not $NoShortcuts) {
     }
 }
 
-Write-Host "Listo. LightSeeAI quedó en $Destination"
+Write-Host "Done. LightSeeAI is in $Destination"
 if (-not $NoShortcuts) {
-    Write-Host "Accesos directos: menú Inicio y escritorio."
+    Write-Host "Shortcuts: Start menu and desktop."
 }
-Write-Host "El catálogo y la caché quedan en $env:LOCALAPPDATA\LightSeeAI"
+Write-Host "The catalog and the cache stay in $env:LOCALAPPDATA\LightSeeAI"
