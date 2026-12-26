@@ -7342,6 +7342,95 @@ class PruebaExtrasApp(BaseConFalsos):
         self.assertIn(app._clave_ruta("C:/x/ana.jpg"), app.publicadas)
         self.assertTrue(pi.SESSION_FILE.exists())
 
+    def test_video_en_historia(self):
+        app = self.app
+        video = self.poner_foto("historia.mp4")
+        self.usar_fotos(video)
+
+        def falso_preparar(ruta, carpeta, *_args, **_kwargs):
+            destino = Path(carpeta) / "historia_lista.mp4"
+            destino.write_bytes(b"reel")
+            return destino
+
+        with mock.patch.object(app, "_preparar_video_archivo", side_effect=falso_preparar):
+            self.publicar("Historia de prueba", destino="historia")
+        self.assertEqual(len(self.cliente.videos_historia), 1)
+        self.assertEqual(Path(self.cliente.videos_historia[0][0]).name, "historia_lista.mp4")
+        self.assertEqual(self.cliente.videos_historia[0][1], "Historia de prueba")
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(self.cliente.reels, [])
+        posts = pi.leer_posts(pi.HISTORIAL_POSTS_FILE)
+        self.assertEqual(posts[-1]["destino"], "Video story")
+        self.assertTrue(posts[-1]["ok"])
+        self.assertNotIn(str(video), app.fotos)
+
+    def test_cuenta_nueva_no_hereda_el_auto_post(self):
+        app = self.app
+        app.cuentas = ["ana", "bea"]
+        app.cuenta_activa = "ana"
+        app.var_auto.set(True)
+        app.var_carpeta.set(str(self._tmp))
+        app._guardar_cuenta_actual()
+        with mock.patch.object(app, "conectar"):
+            app.cambiar_cuenta_a("bea")
+        self.assertFalse(app.var_auto.get())
+        self.assertEqual(app.var_carpeta.get(), "")
+        with mock.patch.object(app, "conectar"):
+            app.cambiar_cuenta_a("ana")
+        self.assertTrue(app.var_auto.get())
+        self.assertEqual(app.var_carpeta.get(), str(self._tmp))
+
+    def test_conectar_otra_cuenta_sin_clave_pide_la_clave(self):
+        app = self.app
+        app.cuenta_activa = "ana"
+        app.cuentas = ["ana"]
+        app.entrada_usuario.delete(0, "end")
+        app.entrada_usuario.insert(0, "bea")
+        app.entrada_clave.delete(0, "end")
+        app.conectar()
+        self.assertFalse(app.ocupado)
+        self.assertTrue(
+            any(d[0] == "showinfo" and "password of @bea" in str(d[1])
+                for d in self.dialogos)
+        )
+
+    def test_conectar_otra_cuenta_recarga_sus_datos(self):
+        app = self.app
+        app.cuenta_activa = "ana"
+        app.cuentas = ["ana", "bea"]
+        app.publicadas = {app._clave_ruta("C:/x/ana.jpg"): "COD"}
+        carpeta = pi.CUENTAS_DIR / "bea"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        (carpeta / "publicadas.txt").write_text(
+            "2026-12-23 10:00:00\tCOD2\tC:/x/bea.jpg\n", encoding="utf-8"
+        )
+        foto = self.poner_foto("ana_foto.jpg")
+        self.usar_fotos(foto)
+        app._materializar_cuenta("bea")
+        app._atender("conectado", "bea")
+        self.assertEqual(app.cuenta_activa, "bea")
+        self.assertEqual(app.cuenta, "bea")
+        self.assertIs(app.cliente, self.cliente)
+        self.assertEqual(app.fotos, [])
+        self.assertEqual(
+            str(app.etiqueta_conectada.cget("text")), "Connected as @bea"
+        )
+        self.assertIn(app._clave_ruta("C:/x/bea.jpg"), app.publicadas)
+        self.assertNotIn(app._clave_ruta("C:/x/ana.jpg"), app.publicadas)
+
+    def test_look_classic_apaga_el_polaroid_viejo(self):
+        app = self.app
+        app.var_polaroid.set(True)
+        app.var_marco_tipo.set("Classic")
+        self.assertEqual(app._parametros_borde()["marco_tipo"], "Polaroid")
+        app._elegir_marco_tipo()
+        self.assertFalse(app.var_polaroid.get())
+        self.assertEqual(app._parametros_borde()["marco_tipo"], "Classic")
+        app.var_marco_tipo.set("Polaroid")
+        app._elegir_marco_tipo()
+        self.assertTrue(app.var_polaroid.get())
+        self.assertEqual(app._parametros_borde()["marco_tipo"], "Polaroid")
+
     def test_collage_y_cuadricula_del_feed(self):
         app = self.app
         a = self.poner_foto("col_a.jpg")

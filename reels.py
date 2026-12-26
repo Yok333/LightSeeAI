@@ -29,12 +29,10 @@ def es_video(ruta):
 
 def ffmpeg():
     """Path of ffmpeg, or "" if it is not installed."""
-    for nombre in ("LIGHTSEEAI_FFMPEG",):
-        ruta = os.environ.get(nombre, "").strip()
-        if ruta and Path(ruta).is_file():
-            return ruta
-    encontrado = shutil.which("ffmpeg")
-    return encontrado or ""
+    ruta = os.environ.get("LIGHTSEEAI_FFMPEG", "").strip()
+    if ruta and Path(ruta).is_file():
+        return ruta
+    return shutil.which("ffmpeg") or ""
 
 
 def disponible():
@@ -66,8 +64,6 @@ def datos_video(ruta):
         horas, minutos, segundos = largo.groups()
         datos["duracion"] = int(horas) * 3600 + int(minutos) * 60 + float(segundos)
     medidas = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", texto)
-    if not medidas:
-        medidas = re.search(r",\s*(\d{2,5})x(\d{2,5})[\s,\[]", texto)
     if medidas:
         datos["ancho"] = int(medidas.group(1))
         datos["alto"] = int(medidas.group(2))
@@ -76,45 +72,29 @@ def datos_video(ruta):
     return datos
 
 
-def duracion_video(ruta):
-    return float(datos_video(ruta).get("duracion") or 0.0)
-
-
-def _carpeta_fotogramas():
-    carpeta = Path(tempfile.gettempdir()) / "LightSeeAI_fotogramas"
-    try:
-        carpeta.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return carpeta
-    return carpeta
-
-
-def fotograma(ruta, destino=None, segundo=0.0):
-    """Save the frame at ``segundo`` as a JPG. Returns its path or None."""
+def fotograma(ruta):
+    """Save the first frame of a video as a JPG. Returns its path or None."""
     programa = ffmpeg()
     if not programa:
         return None
     origen = Path(str(ruta or ""))
-    if destino is None:
-        try:
-            sello = origen.stat().st_mtime_ns
-        except OSError:
-            sello = 0
-        clave = hashlib.sha1(
-            f"{origen.resolve()}|{sello}|{segundo}".encode("utf-8")
-        ).hexdigest()[:20]
-        destino = _carpeta_fotogramas() / f"f_{clave}.jpg"
-    destino = Path(destino)
+    try:
+        sello = origen.stat().st_mtime_ns
+    except OSError:
+        sello = 0
+    clave = hashlib.sha1(
+        f"{origen.resolve()}|{sello}".encode("utf-8")
+    ).hexdigest()[:20]
+    carpeta = Path(tempfile.gettempdir()) / "LightSeeAI_fotogramas"
+    destino = carpeta / f"f_{clave}.jpg"
     if destino.is_file() and destino.stat().st_size > 0:
         return destino
     try:
-        destino.parent.mkdir(parents=True, exist_ok=True)
+        carpeta.mkdir(parents=True, exist_ok=True)
     except OSError:
         return None
-    orden = [programa, "-hide_banner", "-loglevel", "error", "-y"]
-    if segundo and float(segundo) > 0:
-        orden += ["-ss", f"{float(segundo):.2f}"]
-    orden += [
+    orden = [
+        programa, "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(origen), "-frames:v", "1", "-q:v", "3", str(destino),
     ]
     salida = _correr(orden, timeout=60)
@@ -124,7 +104,7 @@ def fotograma(ruta, destino=None, segundo=0.0):
 
 
 def preparar_video(origen, carpeta, overlay=None, fondo="#ffffff", desde=0.0,
-                   hasta=0.0, ancho=ANCHO_REEL, alto=ALTO_REEL, crf=23):
+                   hasta=0.0):
     """Cut the video, fit it in a vertical reel and draw the frame overlay.
 
     ``overlay`` is a PNG of the same size with the frame and the signature;
@@ -152,16 +132,15 @@ def preparar_video(origen, carpeta, overlay=None, fondo="#ffffff", desde=0.0,
     except (TypeError, ValueError):
         inicio = 0.0
     try:
-        fin = float(hasta or 0.0)
+        fin = max(0.0, float(hasta or 0.0))
     except (TypeError, ValueError):
         fin = 0.0
     largo = fin - inicio if fin > inicio else 0.0
-    if fin and fin <= inicio:
-        inicio = 0.0
-        largo = fin
     filtro = (
-        f"[0:v]scale={int(ancho)}:{int(alto)}:force_original_aspect_ratio=decrease,"
-        f"pad={int(ancho)}:{int(alto)}:(ow-iw)/2:(oh-ih)/2:color=0x{color}[base]"
+        f"[0:v]scale={ANCHO_REEL}:{ALTO_REEL}:"
+        "force_original_aspect_ratio=decrease,"
+        f"pad={ANCHO_REEL}:{ALTO_REEL}:(ow-iw)/2:(oh-ih)/2:"
+        f"color=0x{color}[base]"
     )
     orden = [programa, "-hide_banner", "-loglevel", "error", "-y"]
     if inicio > 0:
@@ -176,7 +155,7 @@ def preparar_video(origen, carpeta, overlay=None, fondo="#ffffff", desde=0.0,
     if largo > 0:
         orden += ["-t", f"{largo:.2f}"]
     orden += [
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(int(crf)),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
         "-pix_fmt", "yuv420p", str(destino),
     ]

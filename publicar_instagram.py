@@ -79,10 +79,8 @@ from motor_edicion import (
     TONO_LUCES_DEFECTO, TONO_SOMBRAS_DEFECTO, VISTA_ORIGEN, ZONAS_GRADACION,
 )
 
-import extras
-import reels
 from extras import (
-    anotar_post, asignar_calendario, borrar_posts, borrar_voz, crear_collage,
+    anotar_post, asignar_calendario, borrar_voz, crear_collage,
     fotos_calendario, guardar_calendario, guardar_cuentas, guardar_voz,
     leer_calendario, leer_cuentas, leer_posts, leer_voz, nombre_carpeta_cuenta,
     quitar_calendario, resumen_posts,
@@ -3704,6 +3702,7 @@ class App:
             width=10, values=list(MARCOS_FOTO),
         )
         self.combo_marco_tipo.pack(side="left", padx=(8, 0))
+        self.combo_marco_tipo.bind("<<ComboboxSelected>>", self._elegir_marco_tipo)
         self.var_borde_grosor.trace_add("write", lambda *_: self._cambiar_marco())
         self.var_polaroid.trace_add("write", self._cambiar_marco_usuario)
         self.var_marco_tipo.trace_add("write", self._cambiar_marco_usuario)
@@ -6230,6 +6229,7 @@ class App:
         usuario = str(usuario or "").strip()
         if not usuario:
             return
+        anterior = self.cuenta_activa
         if usuario not in self.cuentas:
             self.cuentas.append(usuario)
         self.cuenta_activa = usuario
@@ -6237,6 +6237,9 @@ class App:
             CUENTAS_FILE, {"activa": usuario, "cuentas": list(self.cuentas)}
         )
         self._refrescar_combo_cuentas()
+        if (anterior and anterior != usuario
+                and not (self._carpeta_cuenta() / "auto.json").is_file()):
+            self._auto_por_defecto()
         self._cargar_auto_cuenta()
         self._guardar_cuenta_actual()
         self._actualizar_etiqueta_voz()
@@ -6269,6 +6272,8 @@ class App:
             CUENTAS_FILE, {"activa": usuario, "cuentas": list(self.cuentas)}
         )
         self._refrescar_combo_cuentas()
+        if not (self._carpeta_cuenta() / "auto.json").is_file():
+            self._auto_por_defecto()
         self._recargar_cuenta()
         self.escribir(f"Account changed to @{usuario}.")
         if SESSION_FILE.exists():
@@ -6377,6 +6382,22 @@ class App:
             )
         except OSError:
             pass
+
+    def _auto_por_defecto(self):
+        """Auto post of a new account: off and with no folder."""
+        self._cargando_ajustes = True
+        try:
+            self.var_auto.set(False)
+            self.var_auto_hora.set("10")
+            self.var_auto_destino.set("Feed post")
+            for clave in DIAS_AUTO:
+                self.var_auto_dias[clave].set(False)
+            self.var_carpeta.set("")
+            self.var_vigilar.set(False)
+            self.var_subcarpetas.set(False)
+        finally:
+            self._cargando_ajustes = False
+        self._mostrar_carpeta()
 
     def _cargar_auto_cuenta(self):
         """Lee el auto post y su cola de la cuenta activa."""
@@ -6698,7 +6719,7 @@ class App:
                 return
         except tk.TclError:
             return
-        posts = leer_posts(HISTORIAL_POSTS_FILE, limite=300)
+        posts = leer_posts(HISTORIAL_POSTS_FILE, limite=0)
         resumen = resumen_posts(posts)
         self.etiqueta_informe.configure(
             text=(
@@ -6724,7 +6745,7 @@ class App:
             )
         tabla = self.tabla_informe
         tabla.delete(*tabla.get_children())
-        for post in reversed(posts):
+        for post in reversed(posts[-300:]):
             fecha = str(post.get("fecha") or "")
             lista = post.get("fotos") or []
             fotos = ", ".join(str(f) for f in lista[:3])
@@ -7129,29 +7150,6 @@ class App:
             )
         return hechas, total, fallidas
 
-    def _publicar_historia_video(self, ruta, texto, borde, firma, posicion,
-                                 estilo, carpeta):
-        """Publica un video en la historia."""
-        if not self._esperar_tope():
-            raise Detenido()
-        propio = self.textos_fotos.get(ruta)
-        texto_foto = (propio if propio is not None else texto)[:MAX_TEXTO]
-        self._avisar("log", f"Preparing {Path(ruta).name}...")
-        archivo = self._preparar_video_archivo(
-            ruta, carpeta, borde, firma, posicion, estilo
-        )
-        self._avisar("log", "Posting the video to the story...")
-        resultado = self._intentar(
-            lambda: self.cliente.video_upload_to_story(archivo, texto_foto),
-            "Story video upload",
-        )
-        enlace = str(getattr(resultado, "pk", "") or "")
-        self._avisar("publicadas", ([ruta], enlace))
-        self._avisar("posthecho", (enlace, enlace, 1))
-        self._guardar_ejemplo_voz(texto_foto)
-        self._avisar("log", "Story video posted.")
-        self._avisar("publicado", enlace)
-
     # ------------------------------------------------------------- calendario
     def _cargar_calendario(self):
         """Lee las fotos apuntadas a cada día."""
@@ -7550,6 +7548,12 @@ class App:
         except (tk.TclError, ValueError):
             opacidad = 0.85
         self.etiqueta_opacidad.configure(text=f"{int(round(opacidad * 100))}%")
+
+    def _elegir_marco_tipo(self, _evento=None):
+        """El combo «Look» eligió un marco: apunta el modo Polaroid viejo."""
+        polaroid = self.var_marco_tipo.get() == "Polaroid"
+        if bool(self.var_polaroid.get()) != polaroid:
+            self.var_polaroid.set(polaroid)
 
     def _cambiar_marco_usuario(self, *_args):
         """Un control del marco o de la firma cambió: anota, guarda y pinta."""
@@ -9439,6 +9443,7 @@ class App:
             self.escribir(f"Could not write {POSTED_FILE.name}: {error}")
             return
         self._mostrar_vista()
+        self._pintar_calendario()
         self.estado(f"{len(self.fotos)} photo(s) ready.", "#333")
         if len(lineas) == 1:
             self.escribir(
@@ -12182,7 +12187,16 @@ class App:
 
     def _mostrar_video(self, ruta, alto_vista, indice, seleccion):
         """Vista previa de un video: su primer cuadro con marco y firma."""
-        datos_v = datos_video(ruta)
+        try:
+            sello = Path(ruta).stat().st_mtime_ns
+        except OSError:
+            sello = 0
+        cache = getattr(self, "_video_datos", None)
+        if cache and cache[0] == ruta and cache[1] == sello:
+            datos_v = cache[2]
+        else:
+            datos_v = datos_video(ruta)
+            self._video_datos = (ruta, sello, datos_v)
         try:
             original = self._foto_para_vista(ruta)
             parametros = self._parametros_borde()
@@ -12732,6 +12746,13 @@ class App:
             return
         if not usuario and SESSION_FILE.exists():
             usuario = ""
+        if usuario and not clave and usuario != self.cuenta_activa:
+            messagebox.showinfo(
+                "Missing password",
+                f"Type the password of @{usuario} to connect that account.",
+                parent=self.raiz,
+            )
+            return
         if (usuario and clave and self.cuenta_activa
                 and usuario != self.cuenta_activa):
             # Otra cuenta: guarda la actual antes de tocar sus archivos.
@@ -13307,8 +13328,9 @@ class App:
             if not self._esperar_tope():
                 raise Detenido()
             if destino == "historia" and es_video(fotos[0]):
-                self._publicar_historia_video(
-                    fotos[0], texto, borde, firma, posicion, estilo, carpeta
+                self._publicar_una_por_una(
+                    fotos[:1], texto, borde, firma, posicion, pausa, carpeta,
+                    estilo, historias=True,
                 )
                 return
             listas = []
@@ -13396,23 +13418,29 @@ class App:
             )
             antes = time.time()
             try:
-                archivo = preparar_foto(
-                    ruta, carpeta, borde, firma, posicion, estilo,
-                    **self._parametros_foto(ruta),
-                )
-                self._avisar("log", f"Posting {nombre}...")
-                if historias:
-                    resultado = self._intentar(
-                        lambda: self.cliente.photo_upload_to_story(
-                            archivo, texto_foto
-                        ),
-                        f"Story {numero} of {total}",
+                if historias and es_video(ruta):
+                    archivo = self._preparar_video_archivo(
+                        ruta, carpeta, borde, firma, posicion, estilo
                     )
                 else:
-                    resultado = self._intentar(
-                        lambda: self.cliente.photo_upload(archivo, texto_foto),
-                        f"Photo {numero} of {total}",
+                    archivo = preparar_foto(
+                        ruta, carpeta, borde, firma, posicion, estilo,
+                        **self._parametros_foto(ruta),
                     )
+                self._avisar("log", f"Posting {nombre}...")
+                if historias and es_video(ruta):
+                    subir = lambda: self.cliente.video_upload_to_story(
+                        archivo, texto_foto
+                    )
+                elif historias:
+                    subir = lambda: self.cliente.photo_upload_to_story(
+                        archivo, texto_foto
+                    )
+                else:
+                    subir = lambda: self.cliente.photo_upload(
+                        archivo, texto_foto
+                    )
+                resultado = self._intentar(subir, f"{que} {numero} of {total}")
                 codigo = str(getattr(resultado, "code", "") or "")
                 pk = str(getattr(resultado, "pk", "") or "")
                 hechas += 1
@@ -14101,9 +14129,20 @@ class App:
             self.escribir(dato.strip().splitlines()[-1])
         elif tipo == "conectado":
             self._reconexion_pendiente = False
+            anterior = self.cuenta_activa
+            cliente = self.cliente
             self.etiqueta_cuenta.configure(text=f"@{dato}", fg=EXITO, bg="#0f2a22")
             self._plegar_cuenta(dato)
             self._registrar_cuenta(str(dato))
+            if anterior and anterior != str(dato):
+                # Otra cuenta conectada desde el formulario: carga sus datos.
+                self._recargar_cuenta()
+                self.cliente = cliente
+                self.cuenta = str(dato)
+                self.etiqueta_cuenta.configure(
+                    text=f"@{dato}", fg=EXITO, bg="#0f2a22"
+                )
+                self._plegar_cuenta(dato)
             self.escribir(f"Session ready: @{dato}")
             self.estado("Connected. Choose your photos and publish.", "#2a7")
             self._refrescar_estado()

@@ -27,9 +27,9 @@ def _con_voz(captions: list[str], samples: str) -> list[str]:
             if ord(signo) > 0x2100:
                 emojis[signo] += 1
     salida = []
+    limite = max(6, int(round(promedio * 1.6)))
     for text in captions:
         palabras = text.split()
-        limite = max(6, int(round(promedio * 1.6)))
         if promedio >= 4 and len(palabras) > limite:
             palabras = palabras[:max(4, int(round(promedio)))]
             text = " ".join(palabras).rstrip(",;:") + "."

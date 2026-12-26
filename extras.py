@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from PIL import Image, ImageColor, ImageOps, UnidentifiedImageError
+
+from reels import es_video
 
 
 # ------------------------------------------------------------------ collage
@@ -125,18 +127,16 @@ def resumen_posts(posts, hoy=None):
     fallidas = sum(1 for p in posts if not p.get("ok"))
     semana = 0
     try:
-        desde = (datetime.strptime(hoy, "%Y-%m-%d")
-                 .replace(hour=0, minute=0, second=0))
-        desde = desde.timestamp() - 6 * 86400
+        desde = datetime.strptime(hoy, "%Y-%m-%d").date() - timedelta(days=6)
         for p in posts:
             fecha = str(p.get("fecha") or "")
             try:
-                sello = datetime.strptime(fecha, "%Y-%m-%d %H:%M:%S").timestamp()
+                dia = datetime.strptime(fecha, "%Y-%m-%d %H:%M:%S").date()
             except ValueError:
                 continue
-            if sello >= desde:
+            if dia >= desde:
                 semana += 1
-    except (ValueError, OSError):
+    except ValueError:
         semana = 0
     return {
         "total": len(posts),
@@ -145,15 +145,6 @@ def resumen_posts(posts, hoy=None):
         "semana": semana,
         "ultima": str(posts[-1].get("fecha") or "") if posts else "",
     }
-
-
-def borrar_posts(archivo):
-    """Empty the post history file. True if it was removed."""
-    try:
-        Path(archivo).unlink(missing_ok=True)
-        return True
-    except OSError:
-        return False
 
 
 # --------------------------------------------------------------- "my voice"
@@ -252,7 +243,7 @@ def asignar_calendario(datos, fecha, rutas, carpeta=None):
         texto = str(ruta or "").strip()
         if not texto:
             continue
-        if Path(texto).suffix.lower() in (".mp4", ".mov", ".m4v", ".webm"):
+        if es_video(texto):
             continue  # videos are not pinned photos
         if carpeta is not None:
             try:
