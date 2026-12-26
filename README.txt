@@ -93,6 +93,33 @@ To open the guide again later, press "Setup guide" at the top of the window,
 next to the version.
 
 
+The steps of the window
+-----------------------
+The left side of the window shows one step at a time: 1 Account, 2 Photos,
+4 Border and 5 Publish. Section 3 (POST TEXT) is in the step 2, below the
+photo list, so you see the text of the photo you click. Press a tab, or use
+"Back" and "Next", to move between steps. "Step 2 of 4" tells you where you
+are.
+
+- When there are no photos, a "START HERE" box shows a big "Add photos"
+  button.
+- When "AI text for each photo" is on, click a photo in the list and the box
+  of POST TEXT, below the list, shows the text that the AI wrote for that
+  photo. The box has a scrollbar for long texts.
+- Each block has a "?" at the right of its title. Press it to see a short
+  phrase that explains the block.
+- The line under the top bar shows the state of the post, for example
+  "3 photo(s) ready · text ready · @user connected", and the next step, for
+  example "Next: write the post text." or "Ready to publish.".
+- "Publish" is enabled only when there is an account, at least one photo and
+  the text. "Export JPG…" is a secondary button, and "Stop" is red.
+- The photo list shows "3 of 9 ready" and marks each photo with "✓ text" if
+  it has its own text, or "✓ posted" if it was posted before.
+- The preview stays fixed at the top right, and it is bigger. The mouse wheel
+  moves the left and right columns.
+- The grey text is lighter, to read it better on the dark background.
+
+
 Add photos
 ----------
 You have three ways:

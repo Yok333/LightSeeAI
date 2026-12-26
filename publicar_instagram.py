@@ -353,7 +353,7 @@ TARJETA = "#0a1424"
 TARJETA_ALT = "#0f1e33"
 BORDE = "#1d3d59"
 TEXTO = "#eef7fb"
-TEXTO_SUAVE = "#8aa8c4"
+TEXTO_SUAVE = "#a6c1da"
 ACENTO = "#1db9dd"
 ACENTO_TEXTO = "#04111c"
 PREFIJO_FALLO = "(failed) "
@@ -378,12 +378,38 @@ ERROR = "#ff5d6c"
 AVISO = "#ffc857"
 FUENTE = "Segoe UI"
 
-VISTA_ANCHO = 366      # ancho de la caja de vista previa
-VISTA_ALTO = 378       # alto cuando no hay foto
-VISTA_ALTO_MAX = 430   # alto máximo con foto
-VISTA_ALTO_MIN = 160   # alto mínimo con foto, en ventanas bajas
+VISTA_ANCHO = 420      # ancho de la caja de vista previa
+VISTA_ALTO = 420       # alto cuando no hay foto
+VISTA_ALTO_MAX = 460   # alto máximo con foto
+VISTA_ALTO_MIN = 170   # alto mínimo con foto, en ventanas bajas
 VISTA_CONTROLES_MIN = 190  # alto que se reserva para los controles
-VISTA_PROCESO = 432    # lado mayor que se procesa para la caja de la vista previa
+VISTA_PROCESO = 560    # lado mayor que se procesa para la caja de la vista previa
+
+# Pasos de la columna izquierda: una seccion visible a la vez.
+# Pasos de la columna izquierda: una seccion visible a la vez. La seccion
+# 3 (POST TEXT) va dentro del paso 2, debajo de la lista de fotos.
+PAGINAS = (
+    ("cuenta", "1 Account"),
+    ("fotos", "2 Photos"),
+    ("borde", "4 Border"),
+    ("publicar", "5 Publish"),
+)
+AYUDAS_SECCION = {
+    "cuenta": "Sign in to Instagram. The session stays saved on this "
+              "computer.",
+    "fotos": "Add the photos for this post. Drag files here or choose a "
+             "folder. Each photo shows if it has its own text or if it was "
+             "posted before.",
+    "texto": "Write the caption for the post. You can save your texts and "
+             "write one with AI.",
+    "borde": "Make the photo square with a border and add your signature "
+             "on every photo.",
+    "publicar": "Choose how to post and the pause between posts. Press "
+                "Publish when the photo is ready.",
+    "actividad": "What the app is doing and any error from the last action.",
+    "vista": "This is how the photo will look. Double-click for a big view.",
+    "edicion": "Turn, filter and zoom the photo. Undo goes back one step.",
+}
 
 
 def activar_dpi():
@@ -2258,7 +2284,7 @@ class App:
         pantalla_ancho = raiz.winfo_screenwidth()
         pantalla_alto = raiz.winfo_screenheight()
         ancho, alto = tamano_con_escala(
-            1200, 990, self._escala, pantalla_ancho, pantalla_alto
+            1240, 1020, self._escala, pantalla_ancho, pantalla_alto
         )
         raiz.geometry(f"{ancho}x{alto}")
         ancho_min, alto_min = tamano_con_escala(
@@ -2331,7 +2357,7 @@ class App:
             "TButton",
             background=[("active", "#16324d"), ("pressed", "#1c4162"),
                         ("disabled", "#0b1828")],
-            foreground=[("disabled", "#526f8a")],
+            foreground=[("disabled", "#6f8da8")],
         )
         estilo.configure("Acento.TButton", background=ACENTO, foreground=ACENTO_TEXTO,
                          font=(FUENTE, 10, "bold"), padding=(18, 9))
@@ -2340,6 +2366,38 @@ class App:
             background=[("active", ACENTO_CLARO), ("pressed", ACENTO_CLARO),
                         ("disabled", "#123847")],
             foreground=[("disabled", "#557b8c")],
+        )
+        # Boton grande para empezar: solo se usa cuando no hay fotos.
+        estilo.configure("Grande.TButton", background=ACENTO,
+                         foreground=ACENTO_TEXTO, font=(FUENTE, 12, "bold"),
+                         padding=(28, 14), borderwidth=0)
+        estilo.map(
+            "Grande.TButton",
+            background=[("active", ACENTO_CLARO), ("pressed", ACENTO_CLARO),
+                        ("disabled", "#123847")],
+            foreground=[("disabled", "#557b8c")],
+        )
+        # Botones secundarios: borde fino, sin color de accion.
+        estilo.configure("Secundario.TButton", background=TARJETA, foreground=TEXTO,
+                         borderwidth=1, bordercolor=BORDE, lightcolor=TARJETA,
+                         darkcolor=TARJETA, padding=(12, 7), font=(FUENTE, 9))
+        estilo.map(
+            "Secundario.TButton",
+            background=[("active", TARJETA_ALT), ("pressed", TARJETA_ALT),
+                        ("disabled", "#0b1828")],
+            foreground=[("disabled", "#6f8da8")],
+            bordercolor=[("active", ACENTO), ("disabled", BORDE)],
+        )
+        # Boton de parar: solo se usa mientras la app trabaja.
+        estilo.configure("Peligro.TButton", background="#2a1420",
+                         foreground="#ff8a80", borderwidth=1,
+                         bordercolor="#5c2a38", lightcolor="#2a1420",
+                         darkcolor="#2a1420", padding=(12, 7), font=(FUENTE, 9))
+        estilo.map(
+            "Peligro.TButton",
+            background=[("active", "#3d1c2b"), ("pressed", "#3d1c2b"),
+                        ("disabled", "#1a1218")],
+            foreground=[("disabled", "#6f5a62")],
         )
         estilo.configure("TEntry", fieldbackground=TARJETA_ALT, foreground=TEXTO,
                          insertcolor=TEXTO, bordercolor=BORDE, lightcolor=TARJETA_ALT,
@@ -2365,10 +2423,10 @@ class App:
                          borderwidth=0, thickness=6, lightcolor=CIAN,
                          darkcolor=CIAN)
 
-        estilo.configure("Vertical.TScrollbar", background="#1d4563", darkcolor=TARJETA,
+        estilo.configure("Vertical.TScrollbar", background="#27587a", darkcolor=TARJETA,
                          lightcolor=TARJETA, troughcolor="#060d18",
                          bordercolor="#060d18", arrowcolor=TEXTO_SUAVE,
-                         arrowsize=10, width=9, gripcount=0, relief="flat")
+                         arrowsize=11, width=13, gripcount=0, relief="flat")
         estilo.map("Vertical.TScrollbar",
                    background=[("active", CIAN), ("pressed", CIAN)],
                    arrowcolor=[("active", FONDO)])
@@ -2410,16 +2468,43 @@ class App:
         lienzo.bind("<Configure>", dibujar)
         return lienzo
 
-    def _tarjeta(self, padre, titulo, expandir=False):
+    def _tarjeta(self, padre, titulo, expandir=False, ayuda=""):
         tarjeta = tk.Frame(padre, bg=TARJETA, highlightthickness=1,
                            highlightbackground=BORDE, bd=0)
-        tarjeta.pack(fill="both" if expandir else "x", expand=expandir, pady=(0, 10))
-        tk.Label(tarjeta, text=titulo, bg=TARJETA, fg=CIAN,
-                 font=(FUENTE, 8, "bold")).pack(anchor="w", padx=16, pady=(12, 0))
-        self._linea_degradada(tarjeta).pack(fill="x", padx=16, pady=(5, 0))
+        tarjeta.pack(fill="both" if expandir else "x", expand=expandir, pady=(0, 12))
+        fila_titulo = tk.Frame(tarjeta, bg=TARJETA)
+        fila_titulo.pack(fill="x", padx=18, pady=(14, 0))
+        tk.Label(fila_titulo, text=titulo, bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 8, "bold")).pack(side="left")
+        if ayuda:
+            signo = tk.Label(
+                fila_titulo, text="?", bg=TARJETA_ALT, fg=TEXTO_SUAVE,
+                font=(FUENTE, 8, "bold"), padx=5, cursor="hand2",
+            )
+            signo.pack(side="right")
+            texto_ayuda = tk.Label(
+                tarjeta, text=ayuda, bg=TARJETA, fg=TEXTO, font=(FUENTE, 8),
+                anchor="w", justify="left", wraplength=430,
+            )
+            signo.bind(
+                "<Button-1>",
+                lambda _e, t=texto_ayuda: self._alternar_ayuda(t),
+            )
+        self._linea_degradada(tarjeta).pack(fill="x", padx=18, pady=(6, 0))
         cuerpo = tk.Frame(tarjeta, bg=TARJETA)
-        cuerpo.pack(fill="both", expand=True, padx=16, pady=(6, 12))
+        cuerpo.pack(fill="both", expand=True, padx=18, pady=(8, 16))
         return tarjeta, cuerpo
+
+    @staticmethod
+    def _alternar_ayuda(texto_ayuda):
+        """Muestra u oculta la frase corta que explica una seccion."""
+        try:
+            if texto_ayuda.winfo_manager():
+                texto_ayuda.pack_forget()
+            else:
+                texto_ayuda.pack(fill="x", padx=18, pady=(6, 0))
+        except tk.TclError:
+            pass
 
     def _casilla(self, padre, texto, variable):
         return tk.Checkbutton(
@@ -2569,6 +2654,120 @@ class App:
         area.bind("<Button-3>", abrir)
         return area
 
+    def _crear_pestanas(self, izquierda):
+        """Panel de inicio, botones de paso y marcos de cada sección."""
+        self.marco_inicio = tk.Frame(
+            izquierda, bg=TARJETA, highlightthickness=1,
+            highlightbackground=mezclar(ACENTO, TARJETA, 0.45), bd=0,
+        )
+        self.marco_inicio.pack(fill="x", pady=(0, 12))
+        tk.Label(
+            self.marco_inicio, text="START HERE", bg=TARJETA, fg=CIAN,
+            font=(FUENTE, 8, "bold"),
+        ).pack(anchor="w", padx=18, pady=(14, 0))
+        tk.Label(
+            self.marco_inicio,
+            text="Add your photos and make them ready to post.",
+            bg=TARJETA, fg=TEXTO, font=(FUENTE, 10),
+        ).pack(anchor="w", padx=18, pady=(6, 0))
+        ttk.Button(
+            self.marco_inicio, text="Add photos", style="Grande.TButton",
+            command=self.agregar_fotos,
+        ).pack(anchor="w", padx=18, pady=(12, 4))
+        ttk.Button(
+            self.marco_inicio, text="Add folder", command=self.agregar_carpeta,
+        ).pack(anchor="w", padx=18, pady=(0, 14))
+
+        self.barra_pestanas = tk.Frame(izquierda, bg=FONDO)
+        self.barra_pestanas.pack(fill="x", pady=(0, 10))
+        self.botones_pestana = {}
+        for clave, texto in PAGINAS:
+            boton = tk.Button(
+                self.barra_pestanas, text=texto,
+                command=lambda c=clave: self._mostrar_pagina(c),
+                bg=FONDO, fg=TEXTO_SUAVE, activebackground=TARJETA_ALT,
+                activeforeground=CIAN, relief="flat", bd=0,
+                highlightthickness=0, padx=12, pady=7, cursor="hand2",
+                font=(FUENTE, 9),
+            )
+            boton.pack(side="left", padx=(0, 2))
+            self.botones_pestana[clave] = boton
+
+        self.marco_paginas = tk.Frame(izquierda, bg=FONDO)
+        self.marco_paginas.pack(fill="x")
+        self.paginas = {}
+        for clave, _ in PAGINAS:
+            self.paginas[clave] = tk.Frame(self.marco_paginas, bg=FONDO)
+        self._pagina_actual = ""
+
+        fila_pasos = tk.Frame(izquierda, bg=FONDO)
+        fila_pasos.pack(fill="x", pady=(0, 12))
+        self.boton_pagina_atras = ttk.Button(
+            fila_pasos, text="◂ Back",
+            command=lambda: self._mover_pagina(-1),
+        )
+        self.boton_pagina_atras.pack(side="left")
+        self.boton_pagina_adelante = ttk.Button(
+            fila_pasos, text="Next ▸",
+            command=lambda: self._mover_pagina(1),
+        )
+        self.boton_pagina_adelante.pack(side="right")
+        self.etiqueta_pagina = tk.Label(
+            fila_pasos, text="", bg=FONDO, fg=TEXTO_SUAVE,
+            font=(FUENTE, 8),
+        )
+        self.etiqueta_pagina.pack(side="left", expand=True)
+
+    def _mostrar_pagina(self, clave):
+        """Muestra una sola sección de la columna izquierda."""
+        if clave not in getattr(self, "paginas", {}):
+            return
+        for nombre, pagina in self.paginas.items():
+            if nombre != clave:
+                pagina.pack_forget()
+        pagina = self.paginas[clave]
+        if not pagina.winfo_manager():
+            pagina.pack(fill="x")
+        self._pagina_actual = clave
+        claves = [c for c, _ in PAGINAS]
+        indice = claves.index(clave)
+        for nombre, boton in self.botones_pestana.items():
+            activo = nombre == clave
+            boton.configure(
+                bg=TARJETA_ALT if activo else FONDO,
+                fg=CIAN if activo else TEXTO_SUAVE,
+                font=(FUENTE, 9, "bold") if activo else (FUENTE, 9),
+            )
+        self.etiqueta_pagina.configure(
+            text=f"Step {indice + 1} of {len(claves)}"
+        )
+        self.boton_pagina_atras.configure(
+            state="normal" if indice > 0 else "disabled"
+        )
+        self.boton_pagina_adelante.configure(
+            state="normal" if indice < len(claves) - 1 else "disabled"
+        )
+        try:
+            self.lienzo_izquierda.yview_moveto(0.0)
+        except tk.TclError:
+            pass
+
+    def _mover_pagina(self, paso):
+        """Pasa al paso anterior o siguiente."""
+        claves = [c for c, _ in PAGINAS]
+        actual = getattr(self, "_pagina_actual", "")
+        indice = claves.index(actual) if actual in claves else 0
+        nuevo = min(max(indice + int(paso), 0), len(claves) - 1)
+        self._mostrar_pagina(claves[nuevo])
+
+    def _rueda_columna_izquierda(self, evento):
+        """Sube o baja la columna izquierda con la rueda del ratón."""
+        return self._desplazar_con_rueda(
+            evento,
+            getattr(self, "lienzo_izquierda", None),
+            getattr(self, "marco_izquierda", None),
+        )
+
     def _crear_widgets(self):
         self.raiz.configure(bg=FONDO)
         self._crear_estilos()
@@ -2632,7 +2831,7 @@ class App:
         self._atajos_edicion(self.raiz)
 
         fila_estado = tk.Frame(marco, bg=FONDO)
-        fila_estado.pack(fill="x", pady=(0, 12))
+        fila_estado.pack(fill="x", pady=(0, 8))
         self.etiqueta_estado = tk.Label(
             fila_estado, text="Connect your account to start.", bg=FONDO,
             fg=TEXTO_SUAVE, font=(FUENTE, 9), anchor="w",
@@ -2650,6 +2849,26 @@ class App:
         )
         casilla_inicio.configure(command=self._cambiar_inicio)
         casilla_inicio.pack(side="right", padx=(0, 10))
+
+        fila_resumen = tk.Frame(
+            marco, bg=TARJETA, highlightthickness=1, highlightbackground=BORDE,
+        )
+        fila_resumen.pack(fill="x", pady=(0, 10))
+        self.punto_estado = tk.Label(
+            fila_resumen, text="●", bg=TARJETA, fg=AVISO,
+            font=(FUENTE, 10),
+        )
+        self.punto_estado.pack(side="left", padx=(12, 4), pady=5)
+        self.etiqueta_resumen = tk.Label(
+            fila_resumen, text="", bg=TARJETA, fg=TEXTO, font=(FUENTE, 9),
+            anchor="w",
+        )
+        self.etiqueta_resumen.pack(side="left", pady=5)
+        self.etiqueta_siguiente = tk.Label(
+            fila_resumen, text="", bg=TARJETA, fg=AVISO,
+            font=(FUENTE, 9, "bold"), anchor="e",
+        )
+        self.etiqueta_siguiente.pack(side="right", padx=(8, 12), pady=5)
 
         self.barra_fallos = tk.Frame(
             marco, bg=FONDO_FALLO, highlightbackground=COLOR_FALLO,
@@ -2675,13 +2894,20 @@ class App:
         cuerpo.pack(fill="both", expand=True)
 
         derecha_fija, derecha = self._columna_vista(
-            cuerpo, ancho=self._px(399), padx=(16, 0)
+            cuerpo, ancho=self._px(475), padx=(16, 0)
         )
 
         izquierda = self._columna(cuerpo)
+        self.raiz.bind(
+            "<MouseWheel>", self._rueda_columna_izquierda, add="+"
+        )
+        self._crear_pestanas(izquierda)
 
         # --- Cuenta ---
-        _, cuenta = self._tarjeta(izquierda, "1 · YOUR ACCOUNT")
+        _, cuenta = self._tarjeta(
+            self.paginas["cuenta"], "1 · YOUR ACCOUNT",
+            ayuda=AYUDAS_SECCION["cuenta"],
+        )
 
         self.fila_cuenta_conectada = tk.Frame(cuenta, bg=TARJETA)
         self.etiqueta_conectada = tk.Label(
@@ -2727,7 +2953,15 @@ class App:
         self.var_recordar_clave.trace_add("write", self._olvidar_clave_si_toca)
 
         # --- Fotos ---
-        _, fotos = self._tarjeta(izquierda, "2 · PHOTOS", expandir=True)
+        _, fotos = self._tarjeta(
+            self.paginas["fotos"], "2 · PHOTOS",
+            ayuda=AYUDAS_SECCION["fotos"],
+        )
+        self.etiqueta_fotos = tk.Label(
+            fotos, text="0 of 0 ready", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 8), anchor="w",
+        )
+        self.etiqueta_fotos.pack(fill="x", pady=(0, 6))
 
         self._fila_vista = None
         fila_lista = tk.Frame(fotos, bg=TARJETA)
@@ -2792,15 +3026,25 @@ class App:
             fila_subcarpetas, "Include subfolders", self.var_subcarpetas
         ).pack(side="left")
 
-        # --- Texto ---
-        tarjeta_texto, texto = self._tarjeta(izquierda, "3 · POST TEXT")
+        # --- Texto: debajo de las fotos, para ver el texto de cada foto ---
+        tarjeta_texto, texto = self._tarjeta(
+            self.paginas["fotos"], "3 · POST TEXT",
+            ayuda=AYUDAS_SECCION["texto"],
+        )
+        fila_caja_texto = tk.Frame(texto, bg=TARJETA)
+        fila_caja_texto.pack(fill="both", expand=True)
         self.texto = tk.Text(
-            texto, height=3, wrap="word", bg=TARJETA_ALT, fg=TEXTO,
+            fila_caja_texto, height=4, wrap="word", bg=TARJETA_ALT, fg=TEXTO,
             insertbackground=TEXTO, relief="flat", bd=0, font=(FUENTE, 10),
             padx=10, pady=8, highlightthickness=1, highlightbackground=BORDE,
             highlightcolor=ACENTO,
         )
-        self.texto.pack(fill="both", expand=True)
+        self.texto.pack(side="left", fill="both", expand=True)
+        barra_texto = ttk.Scrollbar(
+            fila_caja_texto, orient="vertical", command=self.texto.yview
+        )
+        barra_texto.pack(side="right", fill="y", padx=(6, 0))
+        self.texto.configure(yscrollcommand=barra_texto.set)
         self.texto.bind("<KeyRelease>", self._contar_texto)
         self.texto.bind("<<Paste>>", lambda _e: self.raiz.after(50, self._contar_texto))
         self._menu_de_texto(self.texto, self._contar_texto)
@@ -2880,7 +3124,7 @@ class App:
         self.etiqueta_ia_lote.pack(side="left", padx=(10, 0))
 
         cabecera_texto = tk.Frame(tarjeta_texto, bg=TARJETA)
-        cabecera_texto.place(relx=1.0, x=-16, y=7, anchor="ne")
+        cabecera_texto.place(relx=1.0, x=-42, y=10, anchor="ne")
 
         def boton_cabecera(padre, texto, comando, color):
             return tk.Button(
@@ -2906,7 +3150,10 @@ class App:
         ).pack(side="right", padx=(0, 6))
 
         # --- Borde y firma ---
-        _, ajustes = self._tarjeta(izquierda, "4 · BORDER AND SIGNATURE")
+        _, ajustes = self._tarjeta(
+            self.paginas["borde"], "4 · BORDER AND SIGNATURE",
+            ayuda=AYUDAS_SECCION["borde"],
+        )
 
         self._casilla(
             ajustes,
@@ -3047,7 +3294,10 @@ class App:
         self.var_firma_logo.trace_add("write", self._cambiar_marco_usuario)
 
         # --- Actividad ---
-        _, registro = self._tarjeta(izquierda, "5 · ACTIVITY", expandir=True)
+        _, registro = self._tarjeta(
+            izquierda, "ACTIVITY", expandir=True,
+            ayuda=AYUDAS_SECCION["actividad"],
+        )
         self.registro = ScrolledText(
             registro, height=2, state="disabled", wrap="word", bg=TARJETA_ALT,
             fg=TEXTO_SUAVE, relief="flat", bd=0, font=("Consolas", 9),
@@ -3062,7 +3312,9 @@ class App:
         self.registro.configure(yscrollcommand=self.registro.vbar.set)
 
         # --- Vista previa: la foto queda fija y los controles bajan ---
-        _, vista = self._tarjeta(derecha_fija, "PREVIEW")
+        _, vista = self._tarjeta(
+            derecha_fija, "PREVIEW", ayuda=AYUDAS_SECCION["vista"]
+        )
         self.caja_vista = tk.Frame(
             vista, bg=TARJETA_ALT, width=self._px(VISTA_ANCHO),
             height=self._px(VISTA_ALTO),
@@ -3091,7 +3343,9 @@ class App:
         )
         self.etiqueta_vista.pack(fill="x", pady=(8, 0))
 
-        _, controles = self._tarjeta(derecha, "EDIT PHOTO")
+        _, controles = self._tarjeta(
+            derecha, "EDIT PHOTO", ayuda=AYUDAS_SECCION["edicion"]
+        )
         fila_giro = tk.Frame(controles, bg=TARJETA)
         fila_giro.pack(fill="x", pady=(8, 0))
         tk.Label(fila_giro, text="Rotate", bg=TARJETA, fg=TEXTO_SUAVE,
@@ -3232,10 +3486,11 @@ class App:
         self.etiqueta_piel = principal["etiquetas"]["piel"]
         self._panel_efectos_abierto = False
 
-        # --- Destino y acción, pegado al borde inferior ---
-        tarjeta_publicar, accion = self._tarjeta(derecha, "PUBLISH")
-        tarjeta_publicar.pack_forget()
-        tarjeta_publicar.pack(side="bottom", fill="x", pady=(0, 10))
+        # --- Destino y acción, en el paso 5 de la columna izquierda ---
+        _, accion = self._tarjeta(
+            self.paginas["publicar"], "5 · PUBLISH",
+            ayuda=AYUDAS_SECCION["publicar"],
+        )
 
         self.var_destino = tk.StringVar(value="feed")
         self._opcion(accion, "Carousel: all photos in one post", "feed").pack(anchor="w")
@@ -3387,16 +3642,20 @@ class App:
         )
         self.boton_publicar.pack(side="right")
         self.boton_detener = ttk.Button(
-            fila_botones, text="Stop", command=self.detener_tanda, state="disabled"
+            fila_botones, text="Stop", command=self.detener_tanda,
+            state="disabled", style="Peligro.TButton",
         )
         self.boton_detener.pack(side="right", padx=(0, 8))
         self.boton_exportar = ttk.Button(
-            fila_botones, text="Export JPG…", command=self.exportar_fotos
+            fila_botones, text="Export JPG…", command=self.exportar_fotos,
+            style="Secundario.TButton",
         )
         self.boton_exportar.pack(side="left")
 
         self.var_destino.trace_add("write", lambda *_: self._actualizar_destino())
         self._actualizar_destino()
+        self._mostrar_pagina("cuenta")
+        self._refrescar_estado()
 
     # ------------------------------------------------------------- utilidades
     def escribir(self, texto):
@@ -4289,20 +4548,23 @@ class App:
         except tk.TclError:
             pass
         if destino == "cuenta":
+            self._mostrar_pagina("cuenta")
             self._cambiar_cuenta()
             self.entrada_usuario.focus_set()
         elif destino == "carpeta":
             self.elegir_carpeta()
         elif destino == "firma":
+            self._mostrar_pagina("borde")
             self._desplazar_columna(
                 self.lienzo_izquierda, self.marco_izquierda,
                 self.entrada_firma, margen=160,
             )
             self.entrada_firma.focus_set()
         elif destino == "auto":
+            self._mostrar_pagina("publicar")
             self._desplazar_columna(
-                self.lienzo_derecha, self.marco_derecha,
-                self.casilla_auto, margen=200,
+                self.lienzo_izquierda, self.marco_izquierda,
+                self.casilla_auto, margen=160,
             )
             self.entrada_auto_horas.focus_set()
 
@@ -4748,6 +5010,117 @@ class App:
             "#a33": ERROR, "#a55": AVISO,
         }
         self.etiqueta_estado.configure(text=texto, fg=tonos.get(color, color or TEXTO_SUAVE))
+        self._refrescar_estado()
+
+    def _hay_texto(self):
+        """True si hay texto para el post, común o propio de alguna foto."""
+        try:
+            if self._texto():
+                return True
+        except tk.TclError:
+            return False
+        if (getattr(self, "texto_comun", "") or "").strip():
+            return True
+        return any(
+            (texto or "").strip()
+            for texto in getattr(self, "textos_fotos", {}).values()
+        )
+
+    def _listo_publicar(self):
+        """True si hay cuenta, fotos y texto: Publish se puede apretar."""
+        if getattr(self, "cliente", None) is None:
+            return False
+        if getattr(self, "ocupado", False) or not getattr(self, "fotos", None):
+            return False
+        if not self._hay_texto():
+            return False
+        try:
+            return len(self._texto()) <= MAX_TEXTO
+        except tk.TclError:
+            return False
+
+    def _actualizar_boton_publicar(self):
+        boton = getattr(self, "boton_publicar", None)
+        if boton is None:
+            return
+        try:
+            boton.configure(
+                state="normal" if self._listo_publicar() else "disabled"
+            )
+        except tk.TclError:
+            pass
+
+    def _foto_con_texto(self, ruta):
+        """True si la foto tiene texto propio o si el texto común la cubre."""
+        if (self.textos_fotos.get(ruta) or "").strip():
+            return True
+        if not self._texto():
+            return False
+        if not self.var_texto_ia.get():
+            return True
+        return self._foto_texto == ruta
+
+    def _fotos_listas(self):
+        """Cuántas fotos tienen texto y cuántas hay en total."""
+        total = len(self.fotos)
+        listas = sum(1 for ruta in self.fotos if self._foto_con_texto(ruta))
+        return listas, total
+
+    def _publicada(self, ruta):
+        """True si la foto ya se publicó antes."""
+        if self._clave_ruta(ruta) in getattr(self, "publicadas", {}):
+            return True
+        huella = self._huella_de(ruta)
+        return bool(huella) and huella in getattr(self, "huellas", set())
+
+    def _refrescar_estado(self):
+        """Pone al día la línea de estado, Publish y la lista de fotos."""
+        if not hasattr(self, "etiqueta_resumen"):
+            return
+        conectado = getattr(self, "cliente", None) is not None
+        cuenta = getattr(self, "cuenta", "") or ""
+        total = len(self.fotos)
+        hay_texto = self._hay_texto()
+        partes = [
+            f"{total} photo(s) ready" if total else "No photos",
+            "text ready" if hay_texto else "text empty",
+            f"@{cuenta} connected" if conectado else "not connected",
+        ]
+        try:
+            largo = len(self._texto())
+        except tk.TclError:
+            largo = 0
+        if conectado and total and hay_texto and largo <= MAX_TEXTO:
+            siguiente, color = "Ready to publish.", EXITO
+        elif not conectado:
+            siguiente, color = "Next: connect your account.", AVISO
+        elif not total:
+            siguiente, color = "Next: add your photos.", AVISO
+        elif largo > MAX_TEXTO:
+            siguiente, color = "Next: shorten the post text.", ERROR
+        else:
+            siguiente, color = "Next: write the post text.", AVISO
+        self.etiqueta_resumen.configure(text=" · ".join(partes))
+        self.etiqueta_siguiente.configure(text=siguiente, fg=color)
+        self.punto_estado.configure(fg=color)
+        inicio = getattr(self, "marco_inicio", None)
+        if inicio is not None:
+            try:
+                if total:
+                    if inicio.winfo_manager():
+                        inicio.pack_forget()
+                elif not inicio.winfo_manager():
+                    inicio.pack(
+                        fill="x", pady=(0, 12), before=self.barra_pestanas
+                    )
+            except tk.TclError:
+                pass
+        self._actualizar_boton_publicar()
+        self._pintar_fallos()
+        etiqueta_fotos = getattr(self, "etiqueta_fotos", None)
+        if etiqueta_fotos is not None:
+            listas, total = self._fotos_listas()
+            etiqueta_fotos.configure(text=f"{listas} of {total} ready")
 
     def _cargar_usuario_guardado(self):
         DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -5493,6 +5866,7 @@ class App:
         else:
             self.etiqueta_contador.configure(fg=TEXTO_SUAVE)
         self._guardar_texto_caja()
+        self._refrescar_estado()
 
     def _texto(self):
         return self.texto.get("1.0", "end-1c").strip()
@@ -6069,8 +6443,7 @@ class App:
             self.boton_detener.configure(state="disabled")
             self.boton_conectar.configure(state="normal")
             self.boton_exportar.configure(state="normal")
-            conectado = self.cliente is not None
-            self.boton_publicar.configure(state="normal" if conectado else "disabled")
+            self._actualizar_boton_publicar()
         self._mostrar_posts()
         if hasattr(self, "lista_auto"):
             self._actualizar_cola_auto()
@@ -6293,6 +6666,8 @@ class App:
             if fijar_carpeta:
                 self._fijar_carpeta(str(Path(primera).parent))
             self.estado(f"{len(self.fotos)} photo(s) ready.", "#333")
+            if getattr(self, "_pagina_actual", "") == "cuenta":
+                self._mostrar_pagina("fotos")
             self._auto_texto_pendiente()
         if self.rechazadas == 1:
             self.escribir(
@@ -6767,6 +7142,7 @@ class App:
         self._fila_vista = None
         self.escribir(f"{len(seleccion)} photo(s) removed from the list.")
         self._mostrar_vista()
+        self._refrescar_estado()
 
     def limpiar_fotos(self):
         for ruta in self.fotos:
@@ -6779,6 +7155,7 @@ class App:
             self.lista.delete(*hijos)
         self._fila_vista = None
         self._mostrar_vista()
+        self._refrescar_estado()
 
     def _mover_foto(self, salto):
         """Mueve la foto elegida una posicion arriba o abajo."""
@@ -6876,13 +7253,20 @@ class App:
         escribir_lineas(HUELLAS_FILE, sorted(self.huellas))
 
     def _pintar_fallos(self):
-        """Pone «(failed)» y color en las filas que fallaron al publicar."""
+        """Pone «(failed)», marcas de texto o publicado y color en las filas."""
         marcadas = set(self.lista.selection())
         for ruta in self.fotos:
             if not self.lista.exists(ruta):
                 continue
             fallo = self._clave_ruta(ruta) in self.fallidas
+            marcas = []
+            if self._publicada(ruta):
+                marcas.append("✓ posted")
+            if (self.textos_fotos.get(ruta) or "").strip():
+                marcas.append("✓ text")
             nombre = Path(ruta).name
+            if marcas:
+                nombre += "  ·  " + " · ".join(marcas)
             texto = PREFIJO_FALLO + nombre if fallo else nombre
             etiquetas = ("fallo",) if fallo and ruta not in marcadas else ()
             self.lista.item(ruta, text=texto, tags=etiquetas)
@@ -9841,9 +10225,8 @@ class App:
         if base and base[0] == ruta and base[1] == sello:
             return base[2]
         pequena = self._foto_para_vista(ruta).copy()
-        pequena.thumbnail(
-            (VISTA_PROCESO, VISTA_PROCESO), Image.Resampling.LANCZOS
-        )
+        lado = self._px(VISTA_PROCESO)
+        pequena.thumbnail((lado, lado), Image.Resampling.LANCZOS)
         self._vista_base_pequena = (ruta, sello, pequena)
         return pequena
 
@@ -9916,7 +10299,7 @@ class App:
                     self.var_borde.get(), **parametros,
                 )
             imagen.thumbnail(
-                (VISTA_ANCHO, max(40, alto_vista - 2)),
+                (self._px(VISTA_ANCHO), max(40, alto_vista - 2)),
                 Image.Resampling.LANCZOS,
             )
             if self.var_firma.get():

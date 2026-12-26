@@ -55,6 +55,17 @@ new programs that few people have downloaded yet.
   opens. Press "Check everything" to see what is ready, what is missing and
   what is optional. Open the guide again later with "Setup guide" at the
   top of the window.
+- One step at a time: the left side shows one block at a time (Account,
+  Photos with the post text below the list, Border, Publish), with tabs,
+  "Back" and "Next". When "AI text for each photo" is on, click a photo and
+  the box below the list shows the AI text for that photo. A "START HERE"
+  box with a big "Add photos" button shows when there are no photos, and
+  each block has a "?" with a short help phrase.
+- A status line under the top bar shows the photos, the text, the account and
+  the next step, for example "Next: write the post text." or "Ready to
+  publish.". "Publish" is enabled only when the account, a photo and the text
+  are ready, and the photo list marks the photos with their own text or
+  already posted.
 - Pick one or many photos from your computer, also the HEIC and HEIF photos
   of an iPhone: LightSeeAI turns them into JPG when you add them.
 - Make each photo square with a white border, as the Instagram feed shows it.

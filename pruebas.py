@@ -6573,5 +6573,175 @@ class PruebaZipLightroom(unittest.TestCase):
                 )
 
 
+class PruebaInterfaz(BaseConApp):
+    """Pasos, ayuda, linea de estado, boton Publish y marcas de la lista."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.foto1 = cls.crear_foto("interfaz1.jpg")
+        cls.foto2 = cls.crear_foto("interfaz2.jpg")
+
+    def setUp(self):
+        super().setUp()
+        app = self.app
+        if app.ocupado:
+            app._poner_ocupado(False)
+        app.cliente = None
+        app.cuenta = ""
+        app.publicadas = {}
+        app.textos_fotos.clear()
+        app.texto_comun = ""
+        app._foto_texto = ""
+        app.var_texto_ia.set(False)
+        app._mostrar_pagina("cuenta")
+        app._poner_texto("")
+        app._refrescar_estado()
+
+    def test_una_pagina_a_la_vez_y_botones_de_paso(self):
+        app = self.app
+        self.assertEqual(app._pagina_actual, "cuenta")
+        for clave in ("fotos", "borde", "publicar"):
+            self.assertFalse(app.paginas[clave].winfo_manager())
+        self.assertTrue(app.paginas["cuenta"].winfo_manager())
+        self.assertEqual(str(app.etiqueta_pagina.cget("text")), "Step 1 of 4")
+        self.assertEqual(str(app.boton_pagina_atras.cget("state")), "disabled")
+        app._mover_pagina(1)
+        self.assertEqual(app._pagina_actual, "fotos")
+        self.assertTrue(app.paginas["fotos"].winfo_manager())
+        self.assertFalse(app.paginas["cuenta"].winfo_manager())
+        self.assertEqual(str(app.etiqueta_pagina.cget("text")), "Step 2 of 4")
+        self.assertEqual(str(app.boton_pagina_atras.cget("state")), "normal")
+        app._mostrar_pagina("publicar")
+        self.assertEqual(app._pagina_actual, "publicar")
+        self.assertEqual(
+            str(app.boton_pagina_adelante.cget("state")), "disabled"
+        )
+        app._mover_pagina(1)
+        self.assertEqual(app._pagina_actual, "publicar")
+        self.assertEqual(
+            [str(b.cget("text")) for b in app.botones_pestana.values()],
+            ["1 Account", "2 Photos", "4 Border", "5 Publish"],
+        )
+        # Las secciones 2 y 3 comparten paso: el texto va debajo de las fotos.
+        titulos = [
+            str(w.cget("text")) for w in self.hijos(app.paginas["fotos"])
+            if isinstance(w, tk.Label)
+            and str(w.cget("text")) in ("2 · PHOTOS", "3 · POST TEXT")
+        ]
+        self.assertEqual(titulos, ["2 · PHOTOS", "3 · POST TEXT"])
+        padre = app.texto.master
+        while padre is not None and padre is not app.paginas["fotos"]:
+            padre = padre.master
+        self.assertIs(padre, app.paginas["fotos"])
+        # Cada seccion tiene su ayuda: «?» la abre y la cierra.
+        ayudas = [
+            w for w in self.hijos(app.paginas["fotos"])
+            if isinstance(w, tk.Label)
+            and str(w.cget("text")) == pi.AYUDAS_SECCION["fotos"]
+        ]
+        self.assertEqual(len(ayudas), 1)
+        ayuda = ayudas[0]
+        self.assertFalse(ayuda.winfo_manager())
+        app._alternar_ayuda(ayuda)
+        self.assertTrue(ayuda.winfo_manager())
+        app._alternar_ayuda(ayuda)
+        self.assertFalse(ayuda.winfo_manager())
+
+    def test_inicio_lista_y_marcas(self):
+        app = self.app
+        self.assertTrue(app.marco_inicio.winfo_manager())
+        self.assertEqual(
+            str(app.etiqueta_resumen.cget("text")),
+            "No photos · text empty · not connected",
+        )
+        self.assertEqual(
+            str(app.etiqueta_siguiente.cget("text")),
+            "Next: connect your account.",
+        )
+        self.usar_fotos(self.foto1, self.foto2)
+        self.assertFalse(app.marco_inicio.winfo_manager())
+        self.assertEqual(app._pagina_actual, "fotos")
+        self.assertEqual(str(app.etiqueta_fotos.cget("text")), "0 of 2 ready")
+        self._cancelar_timers()
+        # Con texto comun, todas las fotos estan listas.
+        app._poner_texto("Hola")
+        self.assertEqual(str(app.etiqueta_fotos.cget("text")), "2 of 2 ready")
+        self.assertIn("text ready", str(app.etiqueta_resumen.cget("text")))
+        # Con texto por foto, cuenta solo las que tienen el suyo.
+        app.var_texto_ia.set(True)
+        app._foto_texto = ""
+        app.textos_fotos[app.fotos[0]] = "Solo la primera"
+        app._refrescar_estado()
+        self.assertEqual(str(app.etiqueta_fotos.cget("text")), "1 of 2 ready")
+        self.assertIn("✓ text", str(app.lista.item(app.fotos[0], "text")))
+        self.assertNotIn("✓ text", str(app.lista.item(app.fotos[1], "text")))
+        # Una foto publicada antes lleva su marca.
+        app.publicadas[app._clave_ruta(app.fotos[1])] = "123"
+        app._refrescar_estado()
+        self.assertIn("✓ posted", str(app.lista.item(app.fotos[1], "text")))
+
+    def test_texto_de_cada_foto_se_ve_en_la_caja(self):
+        app = self.app
+        self.usar_fotos(self.foto1, self.foto2)
+        self._cancelar_timers()
+        app.var_texto_ia.set(True)
+        app.textos_fotos[app.fotos[0]] = "Texto de la primera"
+        app.textos_fotos[app.fotos[1]] = "Texto de la segunda"
+        self.elegir(0)
+        app._mostrar_vista()
+        self._cancelar_timers()
+        self.assertEqual(app._texto(), "Texto de la primera")
+        self.assertEqual(app._foto_texto, app.fotos[0])
+        self.elegir(1)
+        app._mostrar_vista()
+        self._cancelar_timers()
+        self.assertEqual(app._texto(), "Texto de la segunda")
+        self.assertEqual(app._foto_texto, app.fotos[1])
+
+    def test_publish_solo_cuando_todo_esta_listo(self):
+        app = self.app
+        self.addCleanup(setattr, app, "cliente", None)
+        self.addCleanup(setattr, app, "cuenta", "")
+        self.assertEqual(str(app.boton_publicar.cget("state")), "disabled")
+        app.cliente = object()
+        app.cuenta = "ana"
+        app._refrescar_estado()
+        self.assertEqual(str(app.boton_publicar.cget("state")), "disabled")
+        self.assertEqual(
+            str(app.etiqueta_siguiente.cget("text")),
+            "Next: add your photos.",
+        )
+        self.usar_fotos(self.foto1)
+        app._refrescar_estado()
+        self.assertEqual(str(app.boton_publicar.cget("state")), "disabled")
+        self.assertEqual(
+            str(app.etiqueta_siguiente.cget("text")),
+            "Next: write the post text.",
+        )
+        app._poner_texto("Hola")
+        self._cancelar_timers()
+        self.assertEqual(str(app.boton_publicar.cget("state")), "normal")
+        self.assertEqual(
+            str(app.etiqueta_siguiente.cget("text")), "Ready to publish."
+        )
+        self.assertIn("@ana connected", str(app.etiqueta_resumen.cget("text")))
+        # Ocupado o texto demasiado largo: Publish no se puede apretar.
+        app._poner_ocupado(True)
+        self.assertEqual(str(app.boton_publicar.cget("state")), "disabled")
+        app._poner_ocupado(False)
+        self.assertEqual(str(app.boton_publicar.cget("state")), "normal")
+        app._poner_texto("x" * (pi.MAX_TEXTO + 1))
+        self._cancelar_timers()
+        self.assertEqual(str(app.boton_publicar.cget("state")), "disabled")
+        self.assertEqual(
+            str(app.etiqueta_siguiente.cget("text")),
+            "Next: shorten the post text.",
+        )
+        app._poner_texto("")
+        self._cancelar_timers()
+        self.assertEqual(str(app.boton_publicar.cget("state")), "disabled")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
