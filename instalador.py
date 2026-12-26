@@ -18,7 +18,7 @@ from pathlib import Path
 
 APP = "LightSeeAI"
 LEMA = "SHOOT · SIGN · SHARE"
-VERSION = "2.7"
+VERSION = "2.8"
 EXE_APP = "LightSeeAI.exe"
 EXE_QUITAR = "Uninstall LightSeeAI.exe"
 ARCHIVOS = (

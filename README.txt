@@ -31,10 +31,18 @@ Coming from SnaplyAI
 --------------------
 If you used SnaplyAI, open LightSeeAI once after installing it. It copies your
 old "datos" and "copias" folders, your settings, your Instagram session, your
-photo list, your saved texts and your old backups to the new folder. It checks
-the copy before it removes the old files. If the copy fails, LightSeeAI keeps
-using the old data and shows a clear message. Old SnaplyAI backups in "copias"
-are in "Restore".
+photo list, your saved texts and your old backups to the new folder. It looks
+for SnaplyAI in the old "Programs" folder, in the user folder (for example
+"C:\Users\YourName\SnaplyAI"), in AppData, in Program Files and in the
+registry. It checks the copy before it removes the old files. If the copy
+fails, LightSeeAI keeps using the old data and shows a clear message. Old
+SnaplyAI backups in "copias" are in "Restore".
+
+If LightSeeAI already has data and you still have an old SnaplyAI folder,
+press "Restore" and then "Import from SnaplyAI…". The app searches the old
+folder, asks you to confirm, and copies the history, hashtags, saved texts,
+backups and missing files. It keeps your current session and settings, and it
+does not change or delete the SnaplyAI folder.
 
 
 How to open the app
@@ -51,13 +59,20 @@ If Windows shows "Windows protected your PC", press "More info" and then
 First time
 ----------
 1. Type your Instagram username and password, and press "Connect".
-   - If the account uses two-step verification, the app asks for the code.
+   - If the account uses two-step verification, or Instagram sends a code to
+     your email or phone, the app asks for the code in a small window.
    - If Instagram asks to verify the account, confirm it on your phone and
      press "Connect" again.
 2. The session is saved in the "datos" folder, next to the .exe. Next time
 the app opens, it connects by itself with that session: you do not type the
 password again. If Instagram rejects the old session, the app asks for the
 password again.
+
+Instagram sees LightSeeAI as a Pixel 8 Pro phone. If Instagram sends you an
+email about a new session on that phone, or asks for a code, it is the app,
+not another person. LightSeeAI saves the phone profile in
+"datos/dispositivo.json" and uses it again when you connect, so Instagram
+does not see a new phone each time the session expires.
 
 When the session is ready, the account block folds to one line:
 "Connected as @user", with a "Change account" button. Press the button to
@@ -113,8 +128,9 @@ are.
   example "Next: write the post text." or "Ready to publish.".
 - "Publish" is enabled only when there is an account, at least one photo and
   the text. "Export JPG…" is a secondary button, and "Stop" is red.
-- The photo list shows "3 of 9 ready" and marks each photo with "✓ text" if
-  it has its own text, or "✓ posted" if it was posted before.
+- The photo list shows "3 of 9 ready · 4 of 9 texts" and marks each photo
+  with "✓ text" if it has its own text, "✗ text" if the AI could not write
+  it, or "✓ posted" if it was posted before.
 - The preview stays fixed at the top right, and it is bigger. The mouse wheel
   moves the left and right columns.
 - The grey text is lighter, to read it better on the dark background.
@@ -298,6 +314,11 @@ Windows hides it, press the small arrow to see it.
 - Click the icon (or double-click it) to open the window again.
 - Right-click the icon and choose "Exit" to close LightSeeAI for good.
 
+If Instagram closes the session while the app is in the tray, Windows shows a
+notification. When you open the window, LightSeeAI goes to the account block
+and asks you to press "Connect" again (and to type the code if Instagram
+sends one).
+
 Under the Backup and Restore buttons there is the box "Minimize to the tray".
 When it is ticked, the minimize button of the window also sends the app to
 the tray.
@@ -450,6 +471,8 @@ To write the text of many photos at once, use the option in block 3:
    hashtags, inside the post text block.
 2. Press "Write all with AI". The app writes one text for each photo in the
    list, one photo behind another, and shows the progress.
+   To write only the text of the photo you choose, press "Write with AI".
+   A photo without text stays in the list marked with "✗ text".
 3. Press "Stop AI text" to stop after the photo in progress.
 4. Use "One photo per post" in the publish block. Each post takes the text
    of its photo. "Text for each photo", at the top right, shows these texts

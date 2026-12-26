@@ -3,6 +3,36 @@
 What changed in each version of LightSeeAI. The app shows its version at the top
 of the window.
 
+## 2.8 — 2026-12-26
+
+- Interfaz por pasos: la columna izquierda muestra un paso a la vez (1 Account,
+  2 Photos, 4 Border, 5 Publish) con botones "Back" y "Next", y la sección
+  3 (POST TEXT) va debajo de la sección 2 para ver el texto de cada foto.
+- Línea de estado con el siguiente paso, ayuda "?" en cada sección, contador
+  "N of M ready" y marcas "✓ text", "✗ text" y "✓ posted" en la lista.
+  "Publish" solo se activa con cuenta, fotos y texto válido.
+- Inicio de sesión: los retos de Instagram piden el código en una ventana de
+  la app, no en la consola (que no existe en el .exe y fallaba con "lost
+  sys.stdin").
+- Datos de SnaplyAI: la búsqueda ahora mira también la carpeta del usuario,
+  AppData y Program Files. En "Restore" hay un botón "Import from SnaplyAI…"
+  que copia lo que falta sin borrar nada y conserva la sesión nueva.
+- Identidad de dispositivo estable: LightSeeAI guarda el perfil del teléfono
+  (un Pixel 8 Pro) en "datos/dispositivo.json" y lo reutiliza al iniciar
+  sesión otra vez, para que Instagram no pida un código por un dispositivo
+  nuevo cuando caduca la sesión.
+- Aviso en la cuenta: la app explica que Instagram la ve como un Pixel 8 Pro y
+  que el mail de "nueva sesión" o el código son de la app.
+- "Write with AI": escribe el texto con IA solo de la foto elegida. También al
+  escribir todas, las fotos sin texto quedan marcadas con "✗ text", y la
+  lista muestra "X of Y texts".
+- Sesión caducada en la bandeja: la app manda una notificación de Windows y,
+  al abrir la ventana, te lleva a la cuenta y te guía para pulsar "Connect"
+  otra vez.
+- Script local `compilar.py`: corre las pruebas, compila el .exe y el
+  instalador, genera el ZIP de Lightroom y `SUMAS.txt`, y copia los programas
+  a la app instalada sin reiniciar explorer.
+
 ## 2.7 — 2026-12-26
 
 - La aplicación ahora se llama LightSeeAI. Tus ajustes y sesión se conservan automáticamente.

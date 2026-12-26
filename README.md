@@ -32,9 +32,15 @@ plugin with its steps in `INSTALL_LIGHTROOM.txt`.
 
 If you used SnaplyAI, LightSeeAI moves your saved settings, Instagram session,
 photo list, texts and backups to the new folder automatically when you open it
-for the first time. It checks every copied file before it removes the old ones.
-If the copy fails, LightSeeAI keeps working with the old data and shows a clear
-message. Old SnaplyAI backups in `copias` appear in "Restore".
+for the first time. It looks for SnaplyAI in the old "Programs" folder, in the
+user folder (for example `C:\Users\YourName\SnaplyAI`), in AppData, in Program
+Files and in the registry. It checks every copied file before it removes the
+old ones. If the copy fails, LightSeeAI keeps working with the old data and
+shows a clear message. Old SnaplyAI backups in `copias` appear in "Restore".
+If LightSeeAI already has data, press **Restore** and then **Import from
+SnaplyAI…**: it copies the history, hashtags, texts, backups and missing files,
+keeps your current session and settings, and leaves the SnaplyAI folder as it
+is.
 
 ### Windows says "Windows protected your PC"
 
@@ -58,9 +64,11 @@ new programs that few people have downloaded yet.
 - One step at a time: the left side shows one block at a time (Account,
   Photos with the post text below the list, Border, Publish), with tabs,
   "Back" and "Next". When "AI text for each photo" is on, click a photo and
-  the box below the list shows the AI text for that photo. A "START HERE"
-  box with a big "Add photos" button shows when there are no photos, and
-  each block has a "?" with a short help phrase.
+  the box below the list shows the AI text for that photo. The list shows
+  "N of M ready · X of M texts" and marks each photo with "✓ text", "✗ text"
+  if the AI could not write it, or "✓ posted". A "START HERE" box with a big
+  "Add photos" button shows when there are no photos, and each block has a
+  "?" with a short help phrase.
 - A status line under the top bar shows the photos, the text, the account and
   the next step, for example "Next: write the post text." or "Ready to
   publish.". "Publish" is enabled only when the account, a photo and the text
@@ -168,8 +176,10 @@ photo in the list. The window writes captions and hashtags for that photo:
 **Many photos at once.** Tick **AI text for each photo**, in the post text
 block, and press **Write all with AI**. LightSeeAI writes a text for each photo
 in the list, with the progress in the activity line, and **Stop AI text**
-stops it. Use **One photo per post** to publish each photo with its own
-text. **Text for each photo** shows the texts and lets you change them.
+stops it. To write only the text of the photo you choose, press **Write with
+AI**. A photo without text stays in the list marked with "✗ text". Use **One
+photo per post** to publish each photo with its own text. **Text for each
+photo** shows the texts and lets you change them.
 
 Turn a photo with **Left**, **Right**, **Flip** or **Reset**, under the
 preview. The app posts the photo turned, and the border and the signature
@@ -379,6 +389,17 @@ same Position, Size and Opacity.
 The captions and the key stay in the `datos` folder, in `datos/ia`. The old
 app, CaptionAI, wrote these captions: LightSeeAI has it inside.
 
+## Account safety
+
+Instagram sees LightSeeAI as an Android phone (a Pixel 8 Pro). If Instagram
+sends you an email about a new session on that phone, or asks for a code, it is
+the app, not another person. LightSeeAI saves the phone profile in
+`datos/dispositivo.json` and uses it again when you connect, so Instagram does
+not see a new phone each time the session expires. If the session expires
+while the app is in the tray, Windows shows a notification and, when you open
+the window, LightSeeAI goes to the account block and guides you to press
+**Connect** again.
+
 ## Build it yourself
 
 The app is Python and tkinter. It needs Python 3 and:
@@ -394,7 +415,10 @@ fixed version of PyInstaller. The release programs are built with Python
 3.12; the steps are in [.github/workflows/build.yml](.github/workflows/build.yml).
 
 Run the fixed tests with `python pruebas.py`. They run on Python 3.12 and
-3.14, without internet and without touching real data.
+3.14, without internet and without touching real data. To run the tests, build
+`LightSeeAI.exe` and the installer, update `SUMAS.txt` and copy the programs to
+the installed app in one step, run `python compilar.py`. It does not restart
+explorer.
 
 Before publishing an installer, run the release smoke test in a clean
 Windows account or a virtual machine: `humo_release.ps1` (see

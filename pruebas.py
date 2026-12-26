@@ -1435,10 +1435,10 @@ class BaseConApp(unittest.TestCase):
     """App real de Tk con la ventana principal oculta y datos temporales."""
 
     ARCHIVOS = (
-        "SESSION_FILE", "USER_FILE", "PASSWORD_FILE", "AJUSTES_FILE",
-        "POSTED_FILE", "POSTS_FILE", "HUELLAS_FILE", "BORRADOR_FILE",
-        "ESTILOS_FILE", "TEXTOS_FILE", "ACTIVIDAD_FILE", "ENTRADA_FILE",
-        "ERROR_LOG_FILE",
+        "SESSION_FILE", "DEVICE_FILE", "USER_FILE", "PASSWORD_FILE",
+        "AJUSTES_FILE", "POSTED_FILE", "POSTS_FILE", "HUELLAS_FILE",
+        "BORRADOR_FILE", "ESTILOS_FILE", "TEXTOS_FILE", "ACTIVIDAD_FILE",
+        "ENTRADA_FILE", "ERROR_LOG_FILE",
     )
 
     @classmethod
@@ -3853,10 +3853,10 @@ class PruebaPublicar(BaseConFalsos):
         self.assertEqual(app.posts_dia, 0)
         self.assertFalse(pi.POSTED_FILE.exists())
         self.assertIn("Session expired", app._texto_fallo())
-        self.assertEqual(self.dialogos[-1][1][0], "Session")
-        self.assertIn(
-            "Instagram closed the session", self.dialogos[-1][1][1]
-        )
+        # Con la ventana oculta, el aviso sale en Windows y al abrirla.
+        self.assertTrue(app._reconexion_pendiente)
+        self.assertEqual(app._pagina_actual, "cuenta")
+        app._reconexion_pendiente = False
 
     def test_sin_red_al_comprobar_la_sesion_del_lote(self):
         app = self.app
@@ -5058,7 +5058,7 @@ class _RutasMigrantes:
     """Aplica un resultado de migracion y restaura las rutas al salir."""
 
     NOMBRES = (
-        "DATA_DIR", "BACKUPS_DIR", "SESSION_FILE", "USER_FILE",
+        "DATA_DIR", "BACKUPS_DIR", "SESSION_FILE", "DEVICE_FILE", "USER_FILE",
         "PASSWORD_FILE", "AJUSTES_FILE", "POSTED_FILE", "POSTS_FILE",
         "HUELLAS_FILE", "BORRADOR_FILE", "ESTILOS_FILE", "TEXTOS_FILE",
         "ACTIVIDAD_FILE", "ERROR_LOG_FILE", "ENTRADA_FILE",
@@ -5243,6 +5243,69 @@ class PruebaMigracionDatos(unittest.TestCase):
             self.assertEqual(pi.BACKUPS_DIR, self.vieja / "copias")
             self.assertEqual(pi.SESSION_FILE.read_bytes(), self.sesion)
             self.assertEqual(pi.USER_FILE.read_text(encoding="utf-8"), "old_user")
+
+    def test_busca_snaplyai_en_la_carpeta_del_usuario(self):
+        carpeta = self._tmp / "usuario" / "SnaplyAI"
+        (carpeta / "datos").mkdir(parents=True)
+        (carpeta / "datos" / "sesion.json").write_bytes(self.sesion)
+        base = self._tmp / "Programas" / "LightSeeAI"
+        entorno = {
+            "LOCALAPPDATA": str(self._tmp / "local"),
+            "APPDATA": str(self._tmp / "roaming"),
+            "ProgramFiles": str(self._tmp / "pf"),
+            "ProgramFiles(x86)": str(self._tmp / "pf86"),
+        }
+        with mock.patch.object(
+            pi.Path, "home", return_value=self._tmp / "usuario"
+        ), mock.patch.dict(pi.os.environ, entorno), mock.patch.object(
+            pi.winreg, "OpenKey", side_effect=OSError
+        ):
+            encontradas = pi.buscar_datos_snaplyai(base)
+        self.assertIn(carpeta, encontradas)
+
+    def test_importar_conserva_la_sesion_nueva_y_trae_lo_que_falta(self):
+        datos = self.nueva / "datos"
+        (datos / "ia").mkdir(parents=True)
+        sesion_nueva = b'{"authorization": "sesion-nueva"}'
+        (datos / "sesion.json").write_bytes(sesion_nueva)
+        (datos / "ajustes.json").write_text(
+            json.dumps({"export_calidad": 92, "nuevo": True}),
+            encoding="utf-8",
+        )
+        (datos / "publicadas.txt").write_text("ruta\tnueva\n", encoding="utf-8")
+        (self.datos_viejos / "publicadas.txt").write_text(
+            "ruta\tvieja\nruta\tnueva\n", encoding="utf-8"
+        )
+        (self.datos_viejos / "huellas.txt").write_text("abc\n", encoding="utf-8")
+        (self.datos_viejos / "ia" / "local_ai").mkdir()
+        (self.datos_viejos / "ia" / "local_ai" / "modelo.bin").write_bytes(
+            b"grande"
+        )
+        info = pi.importar_datos_snaplyai(self.vieja, self.nueva)
+        self.assertEqual(info["estado"], "importado")
+        self.assertGreater(info["copiados"], 0)
+        self.assertEqual((datos / "sesion.json").read_bytes(), sesion_nueva)
+        ajustes = json.loads(
+            (datos / "ajustes.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(ajustes["export_calidad"], 92)
+        self.assertTrue(ajustes["nuevo"])
+        self.assertEqual(ajustes["firma"], "Old signature")
+        lineas = (datos / "publicadas.txt").read_text(
+            encoding="utf-8"
+        ).splitlines()
+        self.assertIn("ruta\tvieja", lineas)
+        self.assertIn("ruta\tnueva", lineas)
+        self.assertTrue((datos / "huellas.txt").is_file())
+        self.assertTrue((datos / "textos.json").is_file())
+        self.assertEqual((datos / "clave.bin").read_bytes(), b"clave-cifrada")
+        self.assertFalse((datos / "ia" / "local_ai").exists())
+        self.assertTrue(
+            (self.nueva / "copias" / "datos-2026-12-24_120000.zip").is_file()
+        )
+        self.assertEqual(
+            (self.datos_viejos / "sesion.json").read_bytes(), self.sesion
+        )
 
     def test_copia_vieja_de_snaplyai_se_restaura_desde_lightseeai(self):
         info = self._migrar()
@@ -6591,6 +6654,8 @@ class PruebaInterfaz(BaseConApp):
         app.cuenta = ""
         app.publicadas = {}
         app.textos_fotos.clear()
+        app._textos_fallidos.clear()
+        app._reconexion_pendiente = False
         app.texto_comun = ""
         app._foto_texto = ""
         app.var_texto_ia.set(False)
@@ -6662,20 +6727,34 @@ class PruebaInterfaz(BaseConApp):
         self.usar_fotos(self.foto1, self.foto2)
         self.assertFalse(app.marco_inicio.winfo_manager())
         self.assertEqual(app._pagina_actual, "fotos")
-        self.assertEqual(str(app.etiqueta_fotos.cget("text")), "0 of 2 ready")
+        self.assertEqual(
+            str(app.etiqueta_fotos.cget("text")),
+            "0 of 2 ready · 0 of 2 texts",
+        )
         self._cancelar_timers()
         # Con texto comun, todas las fotos estan listas.
         app._poner_texto("Hola")
-        self.assertEqual(str(app.etiqueta_fotos.cget("text")), "2 of 2 ready")
+        self.assertEqual(
+            str(app.etiqueta_fotos.cget("text")),
+            "2 of 2 ready · 0 of 2 texts",
+        )
         self.assertIn("text ready", str(app.etiqueta_resumen.cget("text")))
         # Con texto por foto, cuenta solo las que tienen el suyo.
         app.var_texto_ia.set(True)
         app._foto_texto = ""
         app.textos_fotos[app.fotos[0]] = "Solo la primera"
         app._refrescar_estado()
-        self.assertEqual(str(app.etiqueta_fotos.cget("text")), "1 of 2 ready")
+        self.assertEqual(
+            str(app.etiqueta_fotos.cget("text")),
+            "1 of 2 ready · 1 of 2 texts",
+        )
         self.assertIn("✓ text", str(app.lista.item(app.fotos[0], "text")))
         self.assertNotIn("✓ text", str(app.lista.item(app.fotos[1], "text")))
+        # Una foto que fallo con la IA lleva su marca.
+        app._textos_fallidos.add(app.fotos[1])
+        app._refrescar_estado()
+        self.assertIn("✗ text", str(app.lista.item(app.fotos[1], "text")))
+        app._textos_fallidos.discard(app.fotos[1])
         # Una foto publicada antes lleva su marca.
         app.publicadas[app._clave_ruta(app.fotos[1])] = "123"
         app._refrescar_estado()
@@ -6698,6 +6777,163 @@ class PruebaInterfaz(BaseConApp):
         self._cancelar_timers()
         self.assertEqual(app._texto(), "Texto de la segunda")
         self.assertEqual(app._foto_texto, app.fotos[1])
+
+    def test_reto_de_instagram_pide_codigo_en_la_ventana(self):
+        app = self.app
+        cliente = app._nuevo_cliente()
+        self.assertEqual(cliente.challenge_code_handler, app._codigo_de_reto)
+        self.assertEqual(
+            cliente.change_password_handler, app._sin_cambio_de_clave
+        )
+        with self.assertRaises(pi.ChallengeRequired):
+            app._sin_cambio_de_clave("ana")
+        for respuesta, esperado in ((" 654321 ", "654321"), (None, "")):
+            listo = pi.threading.Event()
+            visto = []
+
+            def avisar(tipo, dato, listo=listo, visto=visto):
+                visto.append((tipo, dato))
+                if tipo == "dos_pasos":
+                    listo.set()
+
+            resultado = {}
+            with mock.patch.object(app, "_avisar", side_effect=avisar):
+                hilo = pi.threading.Thread(
+                    target=lambda r=resultado: r.setdefault(
+                        "codigo", app._codigo_de_reto("ana", "email")
+                    )
+                )
+                hilo.start()
+                self.assertTrue(listo.wait(5))
+                self.assertIn(
+                    ("log", "Instagram asked for a verification code."),
+                    visto,
+                )
+                with mock.patch.object(
+                    pi.simpledialog, "askstring", return_value=respuesta
+                ):
+                    app._pedir_codigo()
+                hilo.join(5)
+            self.assertEqual(resultado.get("codigo"), esperado)
+            self.assertIsNone(app._reto_espera)
+
+    def test_perfil_de_dispositivo_estable(self):
+        app = self.app
+        for ruta in (pi.DEVICE_FILE, pi.SESSION_FILE):
+            try:
+                ruta.unlink()
+            except FileNotFoundError:
+                pass
+        primero = app._nuevo_cliente()
+        self.assertTrue(pi.DEVICE_FILE.exists())
+        self.assertEqual(primero.device_settings.get("model"), "Pixel 8 Pro")
+        segundo = app._nuevo_cliente()
+        self.assertEqual(segundo.uuid, primero.uuid)
+        self.assertEqual(segundo.phone_id, primero.phone_id)
+        self.assertEqual(segundo.android_device_id, primero.android_device_id)
+
+    def test_texto_con_ia_de_una_sola_foto(self):
+        app = self.app
+        self.usar_fotos(self.foto1, self.foto2)
+        self.elegir(0)
+        app._mostrar_vista()
+        self._cancelar_timers()
+        generado = SimpleNamespace(
+            captions=["Texto de la elegida"], hashtag_line="#uno #dos"
+        )
+        servicio = SimpleNamespace(
+            generate=lambda ruta, save=True: generado
+        )
+        motor = {
+            "servicio": SimpleNamespace(
+                CaptionService=lambda ajustes, historia: servicio
+            ),
+            "HistoryStore": lambda: None,
+        }
+        app._ia_foto_hilo = None
+        with mock.patch.object(app, "_leer_ia", return_value=(motor, None)), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            app.escribir_ia_foto()
+            dato = None
+            while True:
+                tipo, dato = app.cola.get_nowait()
+                if tipo == "ia_foto":
+                    break
+            app._atender(tipo, dato)
+        self.assertEqual(
+            app.textos_fotos[app.fotos[0]], "Texto de la elegida\n\n#uno #dos"
+        )
+        self.assertTrue(app.var_texto_ia.get())
+        self.assertEqual(app._texto(), "Texto de la elegida\n\n#uno #dos")
+        self.assertIn("✓ text", str(app.lista.item(app.fotos[0], "text")))
+        self.assertEqual(
+            str(app.etiqueta_fotos.cget("text")),
+            "1 of 2 ready · 1 of 2 texts",
+        )
+        # Si la IA no da texto, la foto queda marcada como fallida.
+        app._ia_foto_hilo = None
+        self.elegir(1)
+        servicio = SimpleNamespace(
+            generate=mock.Mock(side_effect=RuntimeError("sin texto"))
+        )
+        with mock.patch.object(app, "_leer_ia", return_value=(motor, None)), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            app.escribir_ia_foto()
+            while True:
+                tipo, dato = app.cola.get_nowait()
+                if tipo == "ia_foto":
+                    break
+            app._atender(tipo, dato)
+        self.assertIn(app.fotos[1], app._textos_fallidos)
+        self.assertIn("✗ text", str(app.lista.item(app.fotos[1], "text")))
+        self.assertEqual(
+            str(app.etiqueta_fotos.cget("text")),
+            "1 of 2 ready · 1 of 2 texts",
+        )
+
+    def test_sesion_caducada_en_bandeja_avisa_y_reconecta(self):
+        app = self.app
+        avisos = []
+        dialogos = []
+        with mock.patch.object(
+            app, "_notificar_windows",
+            side_effect=lambda titulo, texto: avisos.append(
+                (titulo, texto)
+            ) or True,
+        ):
+            app._atender("sesion", ("caducada", []))
+        self.assertEqual(len(avisos), 1)
+        self.assertIn("Connect again", avisos[0][1])
+        self.assertTrue(app._reconexion_pendiente)
+        self.assertEqual(app._pagina_actual, "cuenta")
+        with mock.patch.object(
+            pi.messagebox, "showwarning",
+            side_effect=lambda *a, **k: dialogos.append(a),
+        ):
+            app._pedir_reconectar()
+        self.assertFalse(app._reconexion_pendiente)
+        self.assertEqual(len(dialogos), 1)
+        self.assertIn("tray", dialogos[0][1])
+        self.assertEqual(dialogos[0][0], "Session")
+
+    def test_importar_snaplyai_desde_la_ventana(self):
+        app = self.app
+        origen = Path(tempfile.gettempdir()) / "SnaplyAI"
+        resultado = {
+            "estado": "importado", "copiados": 3, "origen": origen,
+            "mensaje": "Imported 3 file(s) from SnaplyAI.",
+        }
+        with mock.patch.object(
+            pi, "buscar_datos_snaplyai", return_value=[origen]
+        ), mock.patch.object(
+            pi, "importar_datos_snaplyai", return_value=resultado
+        ) as importar, mock.patch.object(
+            pi.messagebox, "askyesno", return_value=True
+        ), mock.patch.object(pi.messagebox, "showinfo") as info:
+            app.importar_snaplyai()
+        importar.assert_called_once()
+        self.assertEqual(str(importar.call_args[0][0]), str(origen))
+        self.assertTrue(info.called)
 
     def test_publish_solo_cuando_todo_esta_listo(self):
         app = self.app

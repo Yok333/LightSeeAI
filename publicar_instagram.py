@@ -139,6 +139,7 @@ ARCHIVOS_APP_ANTERIOR = {
 # Ajustes e historial de los textos con IA, en la carpeta de datos de la app.
 os.environ.setdefault("LIGHTSEEAI_DIR", str(DATA_DIR / "ia"))
 SESSION_FILE = DATA_DIR / "sesion.json"
+DEVICE_FILE = DATA_DIR / "dispositivo.json"
 USER_FILE = DATA_DIR / "usuario.txt"
 PASSWORD_FILE = DATA_DIR / "clave.bin"
 AJUSTES_FILE = DATA_DIR / "ajustes.json"
@@ -158,12 +159,14 @@ ENTRADA_FILE = DATA_DIR / "entrada.txt"
 
 def _fijar_rutas_datos(datos, copias):
     """Apunta la app a la carpeta de datos y copias indicadas."""
-    global DATA_DIR, BACKUPS_DIR, SESSION_FILE, USER_FILE, PASSWORD_FILE
+    global DATA_DIR, BACKUPS_DIR, SESSION_FILE, DEVICE_FILE, USER_FILE
+    global PASSWORD_FILE
     global AJUSTES_FILE, POSTED_FILE, POSTS_FILE, HUELLAS_FILE, BORRADOR_FILE
     global ESTILOS_FILE, TEXTOS_FILE, ACTIVIDAD_FILE, ERROR_LOG_FILE, ENTRADA_FILE
     DATA_DIR = Path(datos)
     BACKUPS_DIR = Path(copias)
     SESSION_FILE = DATA_DIR / "sesion.json"
+    DEVICE_FILE = DATA_DIR / "dispositivo.json"
     USER_FILE = DATA_DIR / "usuario.txt"
     PASSWORD_FILE = DATA_DIR / "clave.bin"
     AJUSTES_FILE = DATA_DIR / "ajustes.json"
@@ -361,7 +364,7 @@ COLOR_FALLO = "#ff8a80"
 FONDO_FALLO = "#2a1420"
 AUMID = "LightSeeAI.Desktop"
 
-VERSION = "2.7"
+VERSION = "2.8"
 # Enlaces del proyecto en GitHub.
 URL_WEB = "https://github.com/Yok333/LightSeeAI"
 URL_RELEASES = URL_WEB + "/releases"
@@ -396,7 +399,9 @@ PAGINAS = (
 )
 AYUDAS_SECCION = {
     "cuenta": "Sign in to Instagram. The session stays saved on this "
-              "computer.",
+              "computer. LightSeeAI signs in as an Android phone (a "
+              "Pixel 8 Pro). An email from Instagram about that new "
+              "session, or a code, is the app.",
     "fotos": "Add the photos for this post. Drag files here or choose a "
              "folder. Each photo shows if it has its own text or if it was "
              "posted before.",
@@ -1550,6 +1555,17 @@ def _carpetas_anteriores(base):
             pass
     candidatos.append(_carpeta_app_anterior())
     candidatos.append(Path(base).parent / APP_ANTERIOR)
+    casa = Path.home()
+    entorno = os.environ
+    candidatos.extend([
+        casa / APP_ANTERIOR,
+        Path(entorno.get("LOCALAPPDATA") or casa) / APP_ANTERIOR,
+        Path(entorno.get("APPDATA") or casa) / APP_ANTERIOR,
+    ])
+    for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+        carpeta = entorno.get(variable)
+        if carpeta:
+            candidatos.append(Path(carpeta) / APP_ANTERIOR)
     vistos = set()
     salida = []
     try:
@@ -1765,6 +1781,162 @@ def migrar_datos_legado(base=None, candidatos=None):
             f"Details: {error}"
         )
         return resultado
+
+
+def buscar_datos_snaplyai(base=None):
+    """Carpetas de SnaplyAI con datos, en los sitios mas comunes."""
+    base = Path(base) if base is not None else BASE_DIR
+    return [
+        ruta for ruta in _carpetas_anteriores(base)
+        if _tiene_datos_anteriores(ruta)
+    ]
+
+
+_SECCIONES_IMPORTAR = ("publicadas.txt", "huellas.txt", "posts.txt")
+
+
+def _fusionar_lista_lineas(destino, origen):
+    """Suma al archivo de destino las lineas del origen que faltan."""
+    try:
+        viejas = origen.read_text(encoding="utf-8").splitlines()
+        actuales = destino.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    vistas = {linea.strip() for linea in actuales if linea.strip()}
+    nuevas = []
+    for linea in viejas:
+        if linea.strip() and linea.strip() not in vistas:
+            vistas.add(linea.strip())
+            nuevas.append(linea)
+    if not nuevas:
+        return False
+    destino.write_text(
+        "\n".join(actuales + nuevas).strip("\n") + "\n", encoding="utf-8"
+    )
+    return True
+
+
+def _fusionar_ajustes(destino, origen):
+    """Añade a los ajustes actuales las claves que faltan."""
+    try:
+        viejos = json.loads(origen.read_text(encoding="utf-8"))
+        actuales = json.loads(destino.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(viejos, dict) or not isinstance(actuales, dict):
+        return False
+    cambiado = False
+    for clave, valor in viejos.items():
+        if clave not in actuales:
+            actuales[clave] = valor
+            cambiado = True
+    if cambiado:
+        destino.write_text(
+            json.dumps(actuales, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    return cambiado
+
+
+def _fusionar_textos(destino, origen):
+    """Añade a la lista de textos guardados los que faltan."""
+    try:
+        viejos = json.loads(origen.read_text(encoding="utf-8"))
+        actuales = json.loads(destino.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(viejos, list) or not isinstance(actuales, list):
+        return False
+    vistos = {
+        json.dumps(item, ensure_ascii=False, sort_keys=True)
+        for item in actuales
+    }
+    cambiado = False
+    for item in viejos:
+        clave = json.dumps(item, ensure_ascii=False, sort_keys=True)
+        if clave not in vistos:
+            vistos.add(clave)
+            actuales.append(item)
+            cambiado = True
+    if cambiado:
+        destino.write_text(
+            json.dumps(actuales, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    return cambiado
+
+
+def importar_datos_snaplyai(origen, base=None):
+    """Copia los datos de una carpeta de SnaplyAI dentro de LightSeeAI.
+
+    No borra nada de SnaplyAI ni de LightSeeAI. Conserva la sesion, el
+    usuario y la clave actuales si ya existen, y añade lo que falta:
+    historial, textos, ajustes, textos guardados, copias y el resto de
+    archivos de datos. Devuelve un diccionario con estado, origen,
+    copiados y mensaje.
+    """
+    origen = Path(origen)
+    base = Path(base) if base is not None else BASE_DIR
+    datos_origen = origen / "datos"
+    copias_origen = origen / "copias"
+    destino_datos = base / "datos"
+    destino_copias = base / "copias"
+    resultado = {
+        "estado": "sin_datos", "origen": origen, "copiados": 0,
+        "mensaje": "",
+    }
+    if not datos_origen.is_dir() and not copias_origen.is_dir():
+        resultado["mensaje"] = (
+            "That folder has no datos or copias folder from SnaplyAI."
+        )
+        return resultado
+    copiados = 0
+    try:
+        if datos_origen.is_dir():
+            destino_datos.mkdir(parents=True, exist_ok=True)
+            for archivo in sorted(datos_origen.rglob("*")):
+                if not archivo.is_file():
+                    continue
+                relativa = archivo.relative_to(datos_origen)
+                posix = relativa.as_posix()
+                if (posix.startswith("ia/local_ai")
+                        or archivo.name in ("error.log", "error.old.log")):
+                    continue
+                destino = destino_datos / relativa
+                if not destino.exists():
+                    destino.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(archivo, destino)
+                    copiados += 1
+                    continue
+                if archivo.name == "ajustes.json":
+                    cambiado = _fusionar_ajustes(destino, archivo)
+                elif archivo.name in _SECCIONES_IMPORTAR:
+                    cambiado = _fusionar_lista_lineas(destino, archivo)
+                elif archivo.name == "textos.json":
+                    cambiado = _fusionar_textos(destino, archivo)
+                else:
+                    cambiado = False
+                if cambiado:
+                    copiados += 1
+        if copias_origen.is_dir():
+            destino_copias.mkdir(parents=True, exist_ok=True)
+            for archivo in sorted(copias_origen.glob("*.zip")):
+                destino = destino_copias / archivo.name
+                if not destino.exists():
+                    shutil.copy2(archivo, destino)
+                    copiados += 1
+    except OSError as error:
+        resultado["estado"] = "error"
+        resultado["copiados"] = copiados
+        resultado["mensaje"] = (
+            f"The SnaplyAI data could not be copied: {error}"
+        )
+        return resultado
+    resultado["estado"] = "importado"
+    resultado["copiados"] = copiados
+    resultado["mensaje"] = (
+        f"Imported {copiados} file(s) from SnaplyAI. "
+        "Close LightSeeAI and open it again to use the imported data."
+    )
+    return resultado
 
 
 def _aplicar_migracion(resultado):
@@ -2087,6 +2259,8 @@ class App:
         self._foto_texto = ""
         self._cargando_texto = False
         self.fallidas = set()
+        self._textos_fallidos = set()
+        self._reconexion_pendiente = False
         self.ultimo_post = None
         self.posts_dia = 0
         self.tope_dia = MAX_POSTS_DIA
@@ -2264,6 +2438,7 @@ class App:
         self.var_texto_ia = tk.BooleanVar(value=False)
         self._ia_lote_hilo = None
         self._ia_lote_parar = threading.Event()
+        self._ia_foto_hilo = None
         self._auto_ia_cola = queue.Queue()
         self._auto_ia_pendientes = set()
         self._auto_ia_hilo = None
@@ -2279,6 +2454,7 @@ class App:
         self._ventana_revision = None
         self.detener = threading.Event()
         self._transporte_simple = False
+        self._reto_espera = None
 
         raiz.title("LightSeeAI")
         pantalla_ancho = raiz.winfo_screenwidth()
@@ -2951,6 +3127,16 @@ class App:
         ).grid(row=1, column=2, columnspan=3, sticky="w", pady=(10, 0))
         self.var_recordar.trace_add("write", self._olvidar_clave_si_toca)
         self.var_recordar_clave.trace_add("write", self._olvidar_clave_si_toca)
+        tk.Label(
+            cuenta,
+            text=(
+                "Instagram sees LightSeeAI as a Pixel 8 Pro phone. If "
+                "Instagram emails you about a new session or asks for a "
+                "code, it is the app, not another person."
+            ),
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 8), anchor="w",
+            justify="left", wraplength=560,
+        ).pack(fill="x", pady=(10, 0))
 
         # --- Fotos ---
         _, fotos = self._tarjeta(
@@ -2958,8 +3144,8 @@ class App:
             ayuda=AYUDAS_SECCION["fotos"],
         )
         self.etiqueta_fotos = tk.Label(
-            fotos, text="0 of 0 ready", bg=TARJETA, fg=TEXTO_SUAVE,
-            font=(FUENTE, 8), anchor="w",
+            fotos, text="0 of 0 ready · 0 of 0 texts", bg=TARJETA,
+            fg=TEXTO_SUAVE, font=(FUENTE, 8), anchor="w",
         )
         self.etiqueta_fotos.pack(fill="x", pady=(0, 6))
 
@@ -3115,13 +3301,17 @@ class App:
         self.boton_ia_lote = ttk.Button(
             fila_texto_ia, text="Write all with AI", command=self.escribir_ia_lote
         )
-        self.boton_ia_lote.pack(side="left", padx=(10, 0))
+        self.boton_ia_lote.pack(side="left", padx=(8, 0))
+        self.boton_ia_foto = ttk.Button(
+            fila_texto_ia, text="Write with AI", command=self.escribir_ia_foto
+        )
+        self.boton_ia_foto.pack(side="left", padx=(6, 0))
         self.etiqueta_ia_lote = tk.Label(
             fila_texto_ia, text="Ready for «One photo per post». Press once for all.",
             bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 8), anchor="w",
-            justify="left", wraplength=430,
+            justify="left", wraplength=230,
         )
-        self.etiqueta_ia_lote.pack(side="left", padx=(10, 0))
+        self.etiqueta_ia_lote.pack(side="left", padx=(8, 0))
 
         cabecera_texto = tk.Frame(tarjeta_texto, bg=TARJETA)
         cabecera_texto.place(relx=1.0, x=-42, y=10, anchor="ne")
@@ -4861,6 +5051,30 @@ class App:
             self.raiz.focus_force()
         except tk.TclError:
             pass
+        if getattr(self, "_reconexion_pendiente", False):
+            try:
+                self.raiz.after(300, self._pedir_reconectar)
+            except tk.TclError:
+                pass
+
+    def _pedir_reconectar(self):
+        """Guia al usuario a conectar otra vez si la sesion caduco."""
+        if not self._reconexion_pendiente:
+            return
+        self._reconexion_pendiente = False
+        self._mostrar_pagina("cuenta")
+        try:
+            self.entrada_clave.focus_set()
+        except tk.TclError:
+            pass
+        messagebox.showwarning(
+            "Session",
+            "Instagram closed the session while the app was in the tray. "
+            "Type your password if it is empty, press «Connect» and, if "
+            "Instagram asks, type the code it sends you. Then press "
+            "«Publish» or wait for the next auto post.",
+            parent=self.raiz,
+        )
 
     def _salir_desde_tray(self):
         """Cierra la app desde el menu de la bandeja."""
@@ -5066,6 +5280,13 @@ class App:
         listas = sum(1 for ruta in self.fotos if self._foto_con_texto(ruta))
         return listas, total
 
+    def _textos_listos(self):
+        """Cuántas fotos tienen su propio texto."""
+        return sum(
+            1 for ruta in self.fotos
+            if (self.textos_fotos.get(ruta) or "").strip()
+        )
+
     def _publicada(self, ruta):
         """True si la foto ya se publicó antes."""
         if self._clave_ruta(ruta) in getattr(self, "publicadas", {}):
@@ -5120,7 +5341,13 @@ class App:
         etiqueta_fotos = getattr(self, "etiqueta_fotos", None)
         if etiqueta_fotos is not None:
             listas, total = self._fotos_listas()
-            etiqueta_fotos.configure(text=f"{listas} of {total} ready")
+            con_texto = self._textos_listos()
+            etiqueta_fotos.configure(
+                text=(
+                    f"{listas} of {total} ready · "
+                    f"{con_texto} of {total} texts"
+                )
+            )
 
     def _cargar_usuario_guardado(self):
         DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -5887,6 +6114,7 @@ class App:
         texto = self._texto()
         if texto:
             self.textos_fotos[self._foto_texto] = texto
+            self._textos_fallidos.discard(self._foto_texto)
         else:
             self.textos_fotos.pop(self._foto_texto, None)
 
@@ -6283,6 +6511,53 @@ class App:
                 "main box."
             )
 
+    def escribir_ia_foto(self):
+        """Escribe con IA el texto de la foto elegida, sola."""
+        ruta = self.foto_caption()
+        if not ruta:
+            messagebox.showinfo("No photos", "Add photos first.")
+            return
+        if self._ia_foto_hilo is not None and self._ia_foto_hilo.is_alive():
+            return
+        motor_ajustes = self._leer_ia()
+        if motor_ajustes is None:
+            messagebox.showerror(
+                "LightSeeAI",
+                "The caption engine did not start. The folder «captionai» is "
+                "missing or broken.",
+            )
+            return
+        motor, ajustes = motor_ajustes
+        servicio = motor["servicio"].CaptionService(
+            ajustes, motor["HistoryStore"]()
+        )
+        self.var_texto_ia.set(True)
+        self._guardar_ajustes()
+        self.boton_ia_foto.configure(text="Writing…", state="disabled")
+        self.etiqueta_ia_lote.configure(
+            text=f"Writing the text of {Path(ruta).name}…"
+        )
+        self.estado(f"AI text: {Path(ruta).name}", "#555")
+        self.escribir(f"LightSeeAI: writing the text of {Path(ruta).name}.")
+
+        def trabajo():
+            try:
+                generado = servicio.generate(ruta, save=True)
+                texto = generado.captions[0].strip() if generado.captions else ""
+                etiquetas = generado.hashtag_line.strip()
+                if texto and etiquetas:
+                    texto = f"{texto}\n\n{etiquetas}"
+                texto = texto[:MAX_TEXTO]
+            except Exception as error:  # noqa: BLE001 - se apunta en el registro
+                texto = ""
+                self.cola.put(
+                    ("log", f"LightSeeAI: {Path(ruta).name}: {error}")
+                )
+            self.cola.put(("ia_foto", (ruta, texto)))
+
+        self._ia_foto_hilo = threading.Thread(target=trabajo, daemon=True)
+        self._ia_foto_hilo.start()
+
     def escribir_ia_lote(self):
         """Escribe el texto con IA de cada foto, una foto detrás de otra."""
         if self._ia_lote_hilo is not None and self._ia_lote_hilo.is_alive():
@@ -6320,6 +6595,7 @@ class App:
             hechos = 0
             fallidas = 0
             primera = ""
+            fallidas_rutas = []
             for numero, ruta in enumerate(fotos, start=1):
                 if self._ia_lote_parar.is_set():
                     break
@@ -6346,7 +6622,11 @@ class App:
                         primera = texto
                 else:
                     fallidas += 1
-            self.cola.put(("ia_lote", (hechos, fallidas, len(fotos), primera)))
+                    fallidas_rutas.append(ruta)
+            self.cola.put((
+                "ia_lote",
+                (hechos, fallidas, len(fotos), primera, fallidas_rutas),
+            ))
 
         self._ia_lote_hilo = threading.Thread(target=trabajo, daemon=True)
         self._ia_lote_hilo.start()
@@ -6422,6 +6702,7 @@ class App:
                 self.cola.put(
                     ("log", f"LightSeeAI: no text for {Path(ruta).name}.")
                 )
+                self.cola.put(("auto_texto_fallo", ruta))
             if self._auto_ia_cola.empty():
                 self.cola.put(("auto_fin", ""))
 
@@ -6956,6 +7237,10 @@ class App:
             command=lambda: self._restaurar_archivo(ventana),
         ).pack(side="left")
         ttk.Button(
+            botones, text="Import from SnaplyAI...",
+            command=lambda: self.importar_snaplyai(ventana),
+        ).pack(side="left", padx=(8, 0))
+        ttk.Button(
             botones, text="Cancel", command=ventana.destroy
         ).pack(side="right")
         ventana.protocol("WM_DELETE_WINDOW", ventana.destroy)
@@ -6965,6 +7250,54 @@ class App:
         except tk.TclError:
             pass
         self.raiz.wait_window(ventana)
+
+    def importar_snaplyai(self, ventana=None):
+        """Busca los datos de SnaplyAI y los copia a LightSeeAI."""
+        base_actual = Path(DATA_DIR).parent
+        candidatas = buscar_datos_snaplyai(base_actual)
+        origen = candidatas[0] if candidatas else ""
+        if not origen:
+            elegida = filedialog.askdirectory(
+                title=(
+                    "Choose the SnaplyAI folder (with the old datos folder)"
+                ),
+                parent=ventana or self.raiz,
+            )
+            if not elegida:
+                return
+            origen = elegida
+        if not messagebox.askyesno(
+            "Import from SnaplyAI",
+            f"Import the SnaplyAI data from:\n{origen}\n\n"
+            "LightSeeAI keeps your current session and settings. It adds "
+            "the history, hashtags, texts, backups and other files that "
+            "you do not have yet. The SnaplyAI folder is not changed. "
+            "Continue?",
+            parent=ventana or self.raiz,
+        ):
+            return
+        resultado = importar_datos_snaplyai(origen, base_actual)
+        self.escribir(resultado["mensaje"] or "Nothing was imported.")
+        if resultado["estado"] == "importado":
+            self.estado(
+                "SnaplyAI data imported. Close and open the app.", "#2a7"
+            )
+            messagebox.showinfo(
+                "Import from SnaplyAI", resultado["mensaje"],
+                parent=ventana or self.raiz,
+            )
+            if ventana is not None:
+                try:
+                    ventana.destroy()
+                except tk.TclError:
+                    pass
+        else:
+            self.estado("The SnaplyAI data could not be imported.", "#a33")
+            messagebox.showerror(
+                "Import from SnaplyAI",
+                resultado["mensaje"] or "There are no SnaplyAI data to import.",
+                parent=ventana or self.raiz,
+            )
 
     def _texto_copia_extra(self):
         """Texto de la carpeta extra de copias automaticas."""
@@ -7264,6 +7597,8 @@ class App:
                 marcas.append("✓ posted")
             if (self.textos_fotos.get(ruta) or "").strip():
                 marcas.append("✓ text")
+            elif ruta in getattr(self, "_textos_fallidos", set()):
+                marcas.append("✗ text")
             nombre = Path(ruta).name
             if marcas:
                 nombre += "  ·  " + " · ".join(marcas)
@@ -10588,11 +10923,19 @@ class App:
     def _nuevo_cliente(self):
         cliente = Client()
         cliente.delay_range = [1, 3]
+        # La app compilada no tiene consola: el input() de instagrapi falla con
+        # «lost sys.stdin». Los retos piden el codigo en la ventana.
+        cliente.challenge_code_handler = self._codigo_de_reto
+        cliente.change_password_handler = self._sin_cambio_de_clave
+        perfil = self._leer_dispositivo()
+        if perfil:
+            self._aplicar_dispositivo(cliente, perfil)
         if SESSION_FILE.exists():
             try:
                 cliente.load_settings(SESSION_FILE)
             except Exception as error:  # noqa: BLE001 - sesión dañada
                 self._avisar("log", f"Warning: the saved session could not be read ({error}).")
+        self._guardar_dispositivo(cliente)
         if self._transporte_simple:
             # El transporte con curl de instagrapi falla en algunos equipos
             # dentro de la app compilada. El simple usa requests.
@@ -10604,6 +10947,87 @@ class App:
             except Exception:  # noqa: BLE001 - sigue con el de reserva
                 pass
         return cliente
+
+    def _leer_dispositivo(self):
+        """Lee la identidad del telefono guardada, o {} si no hay."""
+        try:
+            datos = json.loads(DEVICE_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return datos if isinstance(datos, dict) else {}
+
+    def _aplicar_dispositivo(self, cliente, perfil):
+        """Pone en el cliente la identidad del telefono guardada."""
+        try:
+            if perfil.get("device_settings"):
+                cliente.set_device(
+                    perfil["device_settings"], hydrate_app_profile=True
+                )
+            if perfil.get("uuids"):
+                cliente.set_uuids(perfil["uuids"])
+            if perfil.get("user_agent"):
+                cliente.set_user_agent(perfil["user_agent"])
+            for campo in ("locale", "country", "country_code", "mid"):
+                if perfil.get(campo):
+                    setattr(cliente, campo, perfil[campo])
+            if perfil.get("timezone_offset") is not None:
+                cliente.set_timezone_offset(
+                    int(perfil["timezone_offset"]),
+                    timezone_name=perfil.get("timezone_name") or None,
+                )
+        except Exception:  # noqa: BLE001 - sin perfil sigue con uno nuevo
+            pass
+
+    def _guardar_dispositivo(self, cliente):
+        """Guarda la identidad del telefono aparte de la sesion."""
+        try:
+            datos = {
+                "device_settings": getattr(cliente, "device_settings", None),
+                "uuids": {
+                    "phone_id": cliente.phone_id,
+                    "uuid": cliente.uuid,
+                    "client_session_id": cliente.client_session_id,
+                    "advertising_id": cliente.advertising_id,
+                    "android_device_id": cliente.android_device_id,
+                    "request_id": cliente.request_id,
+                    "tray_session_id": cliente.tray_session_id,
+                },
+                "user_agent": getattr(cliente, "user_agent", ""),
+                "locale": getattr(cliente, "locale", ""),
+                "country": getattr(cliente, "country", ""),
+                "country_code": getattr(cliente, "country_code", None),
+                "timezone_offset": getattr(cliente, "timezone_offset", None),
+                "timezone_name": getattr(cliente, "timezone_name", ""),
+                "mid": getattr(cliente, "mid", ""),
+            }
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            DEVICE_FILE.write_text(
+                json.dumps(datos, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except Exception:  # noqa: BLE001 - el perfil es opcional
+            pass
+
+    def _codigo_de_reto(self, usuario="", eleccion=None):
+        """Pide en la ventana el codigo de un reto de Instagram.
+
+        instagrapi la llama desde su hilo. Pide el dialogo a la ventana,
+        espera el codigo y lo devuelve. Si se cancela, devuelve "".
+        """
+        self._avisar("log", "Instagram asked for a verification code.")
+        espera = {"evento": threading.Event(), "valor": ""}
+        self._reto_espera = espera
+        self._avisar("dos_pasos", None)
+        espera["evento"].wait(600)
+        self._reto_espera = None
+        return espera["valor"]
+
+    def _sin_cambio_de_clave(self, usuario=""):
+        """No pide una contrasena nueva por consola: avisa en la ventana."""
+        raise ChallengeRequired(
+            "Instagram asked to change the password. Change it on the "
+            "Instagram app or website, then try again."
+        )
 
     def _plegar_cuenta(self, usuario):
         """Deja la seccion de cuenta en una linea si ya hay sesion."""
@@ -10647,6 +11071,11 @@ class App:
         if usuario and clave:
             self._avisar("log", f"Signing in as @{usuario}...")
             cliente.login(usuario, clave, verification_code=codigo)
+            self._avisar(
+                "log",
+                "Instagram can email you about a new session on a Pixel 8 "
+                "Pro phone. That phone is LightSeeAI, not another person.",
+            )
         else:
             self._avisar("log", "Checking the saved session...")
             nombre = cliente.account_info().username
@@ -11945,6 +12374,7 @@ class App:
         elif tipo == "detalle":
             self.escribir(dato.strip().splitlines()[-1])
         elif tipo == "conectado":
+            self._reconexion_pendiente = False
             self.etiqueta_cuenta.configure(text=f"@{dato}", fg=EXITO, bg="#0f2a22")
             self._plegar_cuenta(dato)
             self.escribir(f"Session ready: @{dato}")
@@ -11954,12 +12384,19 @@ class App:
         elif tipo == "estado":
             self.estado(dato, "#555")
         elif tipo == "ia_lote":
-            hechos, fallidas, total, primera = dato
+            hechos, fallidas, total, primera, *resto = dato
+            rutas_fallidas = resto[0] if resto else []
             self.boton_ia_lote.configure(
                 text="Write all with AI", state="normal"
             )
             self.etiqueta_ia_lote.configure(
                 text="Ready for «One photo per post». Press once for all."
+            )
+            for ruta in self.fotos:
+                if (self.textos_fotos.get(ruta) or "").strip():
+                    self._textos_fallidos.discard(ruta)
+            self._textos_fallidos.update(
+                ruta for ruta in rutas_fallidas if ruta in self.fotos
             )
             aviso = f"{hechos} of {total} photo(s) have a text."
             if fallidas:
@@ -11980,9 +12417,40 @@ class App:
                     "The first caption is in the main box, for the carousel."
                 )
         elif tipo == "auto_texto":
+            self._textos_fallidos.discard(dato)
             if self.var_texto_ia.get() and self._foto_texto == dato:
                 if not self.texto.edit_modified():
                     self._mostrar_texto_foto(dato, forzar=True)
+            self._refrescar_estado()
+        elif tipo == "auto_texto_fallo":
+            self._textos_fallidos.add(dato)
+            self._refrescar_estado()
+        elif tipo == "ia_foto":
+            ruta, texto = dato
+            self.boton_ia_foto.configure(text="Write with AI", state="normal")
+            self.etiqueta_ia_lote.configure(
+                text="Ready for «One photo per post». Press once for all."
+            )
+            if texto:
+                self.textos_fotos[ruta] = texto
+                self._textos_fallidos.discard(ruta)
+                self.escribir(
+                    f"LightSeeAI: the text of {Path(ruta).name} is ready."
+                )
+                self.estado(f"AI text ready: {Path(ruta).name}.", "#2a7")
+                if self.var_texto_ia.get() and (
+                    self._foto_texto in ("", ruta)
+                ):
+                    self._mostrar_texto_foto(ruta, forzar=True)
+            else:
+                self._textos_fallidos.add(ruta)
+                self.escribir(
+                    f"LightSeeAI: no text for {Path(ruta).name}."
+                )
+                self.estado(
+                    f"AI text failed: {Path(ruta).name}.", "#a33"
+                )
+            self._refrescar_estado()
         elif tipo == "auto_fin":
             self.escribir(
                 "LightSeeAI: the AI text of the new photos is ready."
@@ -12049,7 +12517,25 @@ class App:
             self.escribir(texto)
             self._registrar_fallo({"rutas": list(fotos), "motivo": motivo})
             self._cambiar_cuenta()
-            messagebox.showwarning("Session", texto)
+            self._mostrar_pagina("cuenta")
+            try:
+                oculta = self.raiz.state() in ("withdrawn", "iconic")
+            except tk.TclError:
+                oculta = False
+            if valor == "caducada":
+                self._reconexion_pendiente = True
+                self._notificar_windows(
+                    "LightSeeAI",
+                    "The session expired. Open LightSeeAI and press Connect "
+                    "again. Auto post waits for you.",
+                )
+                if oculta:
+                    self.escribir(
+                        "LightSeeAI needs you: open the window and press "
+                        "«Connect» again."
+                    )
+            if not (oculta and valor == "caducada"):
+                messagebox.showwarning("Session", texto)
         elif tipo == "error":
             self.estado("The action could not be completed.", "#a33")
             messagebox.showerror("Error", dato)
@@ -12182,6 +12668,10 @@ class App:
             "Instagram sent a code. Type it here:",
             parent=self.raiz,
         )
+        if self._reto_espera is not None:
+            self._reto_espera["valor"] = (codigo or "").strip()
+            self._reto_espera["evento"].set()
+            return
         if codigo:
             self.conectar(codigo.strip())
 
