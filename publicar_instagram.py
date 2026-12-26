@@ -6664,11 +6664,10 @@ class App:
         )
         self.etiqueta_informe_fallos.pack(fill="x", pady=(4, 8))
         caja = tk.Frame(marco, bg=TARJETA)
-        caja.pack(fill="both", expand=True)
         self.tabla_informe = ttk.Treeview(
             caja,
             columns=("fecha", "foto", "destino", "estado", "detalle"),
-            show="headings", height=12, style="Fotos.Treeview",
+            show="headings", height=10, style="Fotos.Treeview",
         )
         for columna, titulo, ancho in (
             ("fecha", "Date", 140), ("foto", "Photo", 170),
@@ -6687,7 +6686,7 @@ class App:
         self.tabla_informe.configure(yscrollcommand=barra.set)
         self.tabla_informe.tag_configure("fallo", foreground=COLOR_FALLO)
         botones = tk.Frame(marco, bg=TARJETA)
-        botones.pack(fill="x", pady=(10, 0))
+        botones.pack(side="bottom", fill="x", pady=(10, 0))
         self.boton_informe_reintentar = ttk.Button(
             botones, text="Retry failed", command=self._reintentar_desde_informe
         )
@@ -6698,6 +6697,7 @@ class App:
         ttk.Button(
             botones, text="Close", command=self._cerrar_informe_posts
         ).pack(side="right")
+        caja.pack(fill="both", expand=True)
         self._pintar_informe()
         ventana.protocol("WM_DELETE_WINDOW", self._cerrar_informe_posts)
 
@@ -7213,13 +7213,10 @@ class App:
             ).grid(row=0, column=indice, sticky="ew")
             dias_semana.columnconfigure(indice, weight=1, uniform="dia")
         self.rejilla_cal = tk.Frame(marco, bg=FONDO)
-        self.rejilla_cal.pack(fill="both", expand=True)
         for indice in range(7):
             self.rejilla_cal.columnconfigure(indice, weight=1, uniform="dia")
-        for fila in range(6):
-            self.rejilla_cal.rowconfigure(fila, weight=1, uniform="semana")
         fila_botones = tk.Frame(marco, bg=FONDO)
-        fila_botones.pack(fill="x", pady=(8, 0))
+        fila_botones.pack(side="bottom", fill="x", pady=(8, 0))
         tk.Label(
             fila_botones,
             text=(
@@ -7238,6 +7235,7 @@ class App:
             fila_botones, text="Pin selected photos",
             command=self._asignar_dia_calendario,
         ).pack(side="right", padx=(0, 6))
+        self.rejilla_cal.pack(fill="both", expand=True)
         self._pintar_calendario()
         ventana.protocol("WM_DELETE_WINDOW", self._cerrar_calendario)
 
@@ -7312,7 +7310,15 @@ class App:
         self._celdas_calendario = {}
         hoy_iso = _ahora().strftime("%Y-%m-%d")
         semanas = calendario_py.Calendar(firstweekday=0).monthdatescalendar(anio, mes)
-        for fila, semana in enumerate(semanas[:6]):
+        usadas = semanas[:6]
+        for fila in range(6):
+            if fila < len(usadas):
+                self.rejilla_cal.rowconfigure(
+                    fila, weight=1, uniform="semana"
+                )
+            else:
+                self.rejilla_cal.rowconfigure(fila, weight=0, uniform="")
+        for fila, semana in enumerate(usadas):
             for columna, dia in enumerate(semana):
                 iso = dia.strftime("%Y-%m-%d")
                 del_mes = dia.month == mes
