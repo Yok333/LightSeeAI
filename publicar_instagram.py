@@ -79,6 +79,19 @@ from motor_edicion import (
     TONO_LUCES_DEFECTO, TONO_SOMBRAS_DEFECTO, VISTA_ORIGEN, ZONAS_GRADACION,
 )
 
+import extras
+import reels
+from extras import (
+    anotar_post, asignar_calendario, borrar_posts, borrar_voz, crear_collage,
+    fotos_calendario, guardar_calendario, guardar_cuentas, guardar_voz,
+    leer_calendario, leer_cuentas, leer_posts, leer_voz, nombre_carpeta_cuenta,
+    quitar_calendario, resumen_posts,
+)
+from reels import (
+    ALTO_REEL, ANCHO_REEL, EXTENSIONES_VIDEO, datos_video, es_video,
+    fotograma, preparar_video,
+)
+
 try:  # Icono en la bandeja del sistema, junto al reloj
     import pystray
 except Exception:  # noqa: BLE001 - sin la libreria, la app funciona igual
@@ -155,6 +168,19 @@ ERROR_LOG_MAX = 200_000      # bytes antes de pasar el registro a error.old.log
 INFORME_LINEAS = 30          # ultimas lineas de error.log en el informe
 INFORME_MAX = 2500           # caracteres de error.log en el informe
 ENTRADA_FILE = DATA_DIR / "entrada.txt"
+CUENTAS_FILE = DATA_DIR / "cuentas.json"
+CUENTAS_DIR = DATA_DIR / "cuentas"
+CALENDARIO_FILE = DATA_DIR / "calendario.json"
+HISTORIAL_POSTS_FILE = DATA_DIR / "historial_posts.jsonl"
+VOZ_FILE = DATA_DIR / "voz.txt"
+COLLAGES_DIR = DATA_DIR / "collages"
+# Archivos que son de cada cuenta: al cambiar de cuenta se guardan y se
+# cambian juntos. Los ajustes, los estilos y las copias son de la app.
+ARCHIVOS_CUENTA = (
+    "SESSION_FILE", "DEVICE_FILE", "USER_FILE", "PASSWORD_FILE",
+    "POSTED_FILE", "POSTS_FILE", "HUELLAS_FILE", "BORRADOR_FILE",
+    "TEXTOS_FILE", "CALENDARIO_FILE", "HISTORIAL_POSTS_FILE", "VOZ_FILE",
+)
 
 
 def _fijar_rutas_datos(datos, copias):
@@ -163,6 +189,8 @@ def _fijar_rutas_datos(datos, copias):
     global PASSWORD_FILE
     global AJUSTES_FILE, POSTED_FILE, POSTS_FILE, HUELLAS_FILE, BORRADOR_FILE
     global ESTILOS_FILE, TEXTOS_FILE, ACTIVIDAD_FILE, ERROR_LOG_FILE, ENTRADA_FILE
+    global CUENTAS_FILE, CUENTAS_DIR, CALENDARIO_FILE, HISTORIAL_POSTS_FILE
+    global VOZ_FILE, COLLAGES_DIR
     DATA_DIR = Path(datos)
     BACKUPS_DIR = Path(copias)
     SESSION_FILE = DATA_DIR / "sesion.json"
@@ -179,6 +207,12 @@ def _fijar_rutas_datos(datos, copias):
     ACTIVIDAD_FILE = DATA_DIR / "actividad.txt"
     ERROR_LOG_FILE = DATA_DIR / "error.log"
     ENTRADA_FILE = DATA_DIR / "entrada.txt"
+    CUENTAS_FILE = DATA_DIR / "cuentas.json"
+    CUENTAS_DIR = DATA_DIR / "cuentas"
+    CALENDARIO_FILE = DATA_DIR / "calendario.json"
+    HISTORIAL_POSTS_FILE = DATA_DIR / "historial_posts.jsonl"
+    VOZ_FILE = DATA_DIR / "voz.txt"
+    COLLAGES_DIR = DATA_DIR / "collages"
     os.environ["LIGHTSEEAI_DIR"] = str(DATA_DIR / "ia")
 MAX_POSTS_DIA = 20       # posts al día antes de esperar a mañana
 DIAS_AUTO = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -261,7 +295,8 @@ def descifrar_clave(datos):
 
 
 NO_SOPORTADAS = (".heic", ".heif")
-SUFIJOS = (".jpg", ".jpeg", ".png", ".webp", ".bmp") + NO_SOPORTADAS
+SUFIJOS_FOTO = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+SUFIJOS = SUFIJOS_FOTO + NO_SOPORTADAS + EXTENSIONES_VIDEO
 EXTENSIONES = tuple(
     "*" + sufijo for sufijo in SUFIJOS
     if sufijo not in NO_SOPORTADAS or HEIF_DISPONIBLE
@@ -364,7 +399,7 @@ COLOR_FALLO = "#ff8a80"
 FONDO_FALLO = "#2a1420"
 AUMID = "LightSeeAI.Desktop"
 
-VERSION = "2.8"
+VERSION = "2.9"
 # Enlaces del proyecto en GitHub.
 URL_WEB = "https://github.com/Yok333/LightSeeAI"
 URL_RELEASES = URL_WEB + "/releases"
@@ -487,9 +522,25 @@ def color_degradado(t):
     return mezclar(CIAN, PLATA, (t - 0.5) * 2)
 
 
+MARCOS_FOTO = ("Classic", "Polaroid", "Film", "Magazine", "Postcard", "Gallery")
+
+
+def marco_efectivo(marco_tipo="Classic", polaroid=False):
+    """Marco en uso: el estilo nuevo, o Polaroid/Classic de archivos viejos."""
+    tipo = str(marco_tipo or "Classic").strip()
+    if tipo not in MARCOS_FOTO:
+        tipo = "Classic"
+    if tipo == "Classic" and polaroid:
+        return "Polaroid"
+    return tipo
+
+
 def normalizar_marco(datos):
     """Marco, color de borde, fondo y firma de un estilo, con valores seguros."""
     datos = datos if isinstance(datos, dict) else {}
+    tipo = str(datos.get("marco_tipo") or "").strip()
+    if tipo not in MARCOS_FOTO:
+        tipo = "Polaroid" if bool(datos.get("polaroid", False)) else "Classic"
     color = str(datos.get("borde_color") or "#ffffff").strip().lower()
     try:
         ImageColor.getrgb(color)
@@ -517,7 +568,8 @@ def normalizar_marco(datos):
         "borde_blanco": bool(datos.get("borde_blanco", True)),
         "borde_color": color,
         "borde_grosor": _numero_ajuste(datos.get("borde_grosor", 0), 0, 100),
-        "polaroid": bool(datos.get("polaroid", False)),
+        "polaroid": tipo == "Polaroid",
+        "marco_tipo": tipo,
         "fondo": fondo,
         "firma_activa": bool(datos.get("firma_activa", False)),
         "firma": str(datos.get("firma") or "").strip(),
@@ -730,6 +782,75 @@ def aplicar_filtro(imagen, filtro="None", bn_rojo=0, bn_azul=0, fuerza=1.0):
     return resultado
 
 
+def _rgb_de(color, reserva=(255, 255, 255)):
+    """Color of a name or hex as an (r, g, b) tuple."""
+    try:
+        return ImageColor.getrgb(str(color))[:3]
+    except (ValueError, AttributeError, TypeError):
+        return reserva
+
+
+def _color_contraste(rgb):
+    """Dark or light colour that reads well over the frame colour."""
+    lum = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+    return (26, 26, 30) if lum > 140 else (240, 240, 240)
+
+
+def _decorar_marco(lienzo, caja, tipo, rgb, margen, lado):
+    """Lines and marks of the frame styles, around the photo box."""
+    x1, y1, x2, y2 = caja
+    dibujo = ImageDraw.Draw(lienzo)
+    ancho = max(1, lado // 480)
+    contraste = _color_contraste(rgb)
+    if tipo == "Gallery":
+        paso = max(3, margen // 3)
+        dibujo.rectangle(
+            (x1 - paso, y1 - paso, x2 + paso, y2 + paso),
+            outline=contraste, width=ancho,
+        )
+    elif tipo == "Postcard":
+        paso = max(3, margen // 4)
+        dibujo.rounded_rectangle(
+            (x1 - paso, y1 - paso, x2 + paso, y2 + paso),
+            radius=max(4, lado // 90), outline=contraste, width=ancho,
+        )
+        if margen >= 8:
+            cx = (x1 + x2) // 2
+            borde = max(2, margen // 4)
+            dibujo.line(
+                (cx, y2 + paso + borde, cx, y2 + margen - borde),
+                fill=contraste, width=ancho,
+            )
+    elif tipo == "Magazine":
+        if margen >= 6:
+            y = max(3, y1 // 2)
+            dibujo.line((x1, y, x2, y), fill=contraste, width=max(2, ancho + 1))
+            alto_barra = max(3, y // 2)
+            dibujo.rectangle(
+                (x1, y - alto_barra, x1 + (x2 - x1) // 4, y), fill=contraste
+            )
+            cuadro = max(4, y // 2)
+            dibujo.rectangle((x2 - cuadro, y - cuadro, x2, y), fill=contraste)
+    elif tipo == "Film":
+        if margen >= 6:
+            hueco_w = max(4, int(lado * 0.032))
+            hueco_h = max(3, int(min(margen * 0.36, lado * 0.022)))
+            paso_x = max(8, int(hueco_w * 1.75))
+            relleno = (232, 232, 228)
+            for base_y in (
+                max(2, (y1 - hueco_h) // 2),
+                y2 + max(2, (lienzo.height - y2 - hueco_h) // 2),
+            ):
+                x = x1
+                while x + hueco_w <= x2:
+                    dibujo.rounded_rectangle(
+                        (x, base_y, x + hueco_w, base_y + hueco_h),
+                        radius=max(1, hueco_h // 4), fill=relleno,
+                    )
+                    x += paso_x
+            dibujo.rectangle((x1, y1, x2, y2), outline=(70, 70, 74), width=ancho)
+
+
 def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False,
                    filtro="None", zoom=1.0, centro_x=0.5, centro_y=0.5,
                    ajustes=None, efectos=None, borde_color="#ffffff",
@@ -743,11 +864,13 @@ def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False,
                    pop_color=POP_COLOR_DEFECTO,
                    fuga_color=FUGA_COLOR_DEFECTO,
                    preset="", intensidad_preset=100, bn_mezcla=None,
-                   mezclador=None, gradacion=None, punto_color=None):
+                   mezclador=None, gradacion=None, punto_color=None,
+                   marco_tipo="Classic"):
     """Ajusta la foto a la medida que acepta el feed.
 
     Con borde, la foto queda en un marco del color elegido: cuadrado, o tipo
-    Polaroid (con más espacio abajo). Sin borde, recorta el centro a la
+    Polaroid (con más espacio abajo). El marco puede ser Classic, Polaroid,
+    Film, Magazine, Postcard o Gallery. Sin borde, recorta el centro a la
     relación del feed. El giro, el espejo, el filtro, los ajustes y los
     efectos van a la foto antes del marco. Después se aplica el encuadre
     (zoom y centro). Máximo 1440 px.
@@ -794,13 +917,19 @@ def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False,
     ancho, alto = imagen.size
     ratio = RELACIONES.get(str(relacion or "Original"))
     if borde_blanco:
+        tipo = marco_efectivo(marco_tipo, polaroid)
         lado = max(ancho, alto)
         grosor = _numero_ajuste(borde_grosor, 0, 100)
         margen = int(round(lado * (grosor / 100.0) * 0.18))
-        extra = int(round(lado * 0.16)) if polaroid else 0
+        minimo = {
+            "Film": 0.075, "Magazine": 0.055, "Postcard": 0.06,
+            "Gallery": 0.07,
+        }.get(tipo, 0.0)
+        margen = max(margen, int(round(lado * minimo)))
+        extra = int(round(lado * 0.16)) if tipo == "Polaroid" else 0
         ancho_marco = ancho + 2 * margen
         alto_marco = alto + 2 * margen + extra
-        if polaroid:
+        if tipo == "Polaroid":
             lienzo_w, lienzo_h = ancho_marco, alto_marco
         else:
             lienzo_w = lienzo_h = max(ancho_marco, alto_marco)
@@ -809,6 +938,11 @@ def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False,
                 lienzo_h = max(lienzo_h, int(round(lienzo_w / ratio)))
             else:
                 lienzo_w = max(lienzo_w, int(round(lienzo_h * ratio)))
+        rgb = _rgb_de(borde_color)
+        if tipo == "Film":
+            rgb = (13, 13, 15)
+        elif tipo == "Postcard" and rgb == (255, 255, 255):
+            rgb = (244, 239, 230)
         opcion = str(fondo or "Border colour")
         if opcion == "Blurred photo":
             lienzo = ImageOps.fit(
@@ -820,13 +954,16 @@ def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False,
             color = imagen.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
             lienzo = Image.new("RGB", (lienzo_w, lienzo_h), color)
         else:
-            lienzo = Image.new("RGB", (lienzo_w, lienzo_h), _hex_color(borde_color))
+            lienzo = Image.new("RGB", (lienzo_w, lienzo_h), rgb)
         x = (lienzo_w - ancho) // 2
-        if polaroid:
+        if tipo == "Polaroid":
             y = margen
         else:
             y = (lienzo_h - alto) // 2
         lienzo.paste(imagen, (x, y))
+        _decorar_marco(
+            lienzo, (x, y, x + ancho, y + alto), tipo, rgb, margen, lado
+        )
         imagen = lienzo
     else:
         proporcion = ancho / alto
@@ -1181,7 +1318,7 @@ def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
                   fuga_color=FUGA_COLOR_DEFECTO,
                   preset="", intensidad_preset=100, bn_mezcla=None,
                   mezclador=None, gradacion=None, punto_color=None,
-                  calidad=92):
+                  calidad=92, marco_tipo="Classic"):
     """Copia la foto como JPEG, ajustada, editada y con la firma si se pidió."""
     with Image.open(origen) as original:
         perfil = original.info.get("icc_profile")
@@ -1199,6 +1336,7 @@ def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
             preset=preset, intensidad_preset=intensidad_preset,
             bn_mezcla=bn_mezcla, mezclador=mezclador,
             gradacion=gradacion, punto_color=punto_color,
+            marco_tipo=marco_tipo,
         )
     imagen, perfil = pasar_a_srgb(imagen, perfil)
     imagen = dibujar_firma(imagen, firma, posicion, estilo)
@@ -1976,6 +2114,11 @@ MINIATURA_LADO = 38
 
 def miniatura_foto(ruta, lado=MINIATURA_LADO, fondo=TARJETA_ALT):
     """Devuelve una miniatura cuadrada de la foto, o None si no se abre."""
+    if es_video(ruta):
+        cuadro = fotograma(ruta)
+        if not cuadro:
+            return None
+        ruta = cuadro
     try:
         with Image.open(ruta) as abierta:
             try:
@@ -2407,6 +2550,13 @@ class App:
         self._borde_hex = "#ffffff"
         self.var_borde_grosor = tk.DoubleVar(value=0)
         self.var_polaroid = tk.BooleanVar(value=False)
+        self.var_marco_tipo = tk.StringVar(value="Classic")
+        self.var_primer_comentario = tk.StringVar(value="")
+        self.var_hashtags_comentario = tk.BooleanVar(value=False)
+        self.var_voz_ia = tk.BooleanVar(value=True)
+        self.var_video_inicio = tk.StringVar(value="0")
+        self.var_video_fin = tk.StringVar(value="0")
+        self.var_cuenta_sel = tk.StringVar(value="")
         self.var_firma_logo = tk.BooleanVar(value=False)
         self.ruta_logo_firma = ""
         # Historial de Deshacer: estados completos de las fotos, el marco y la firma.
@@ -2452,6 +2602,23 @@ class App:
         self._ventana_hashtags = None
         self._ventana_problema = None
         self._ventana_revision = None
+        self._ventana_calendario = None
+        self._ventana_informe = None
+        self._ventana_collage = None
+        self._ventana_cuadricula = None
+        self._ventana_voz = None
+        self._cal_actual = None
+        self._dia_cal_select = ""
+        self._celdas_calendario = {}
+        self._arrastre_cal = False
+        self.cuentas = []
+        self.cuenta_activa = ""
+        self._destino_tanda = ""
+        self._comentario_tanda = ""
+        self._video_corte = (0.0, 0.0)
+        self._video_marco = {}
+        self._voz_cache = ""
+        self._calendario = {}
         self.detener = threading.Event()
         self._transporte_simple = False
         self._reto_espera = None
@@ -2474,6 +2641,7 @@ class App:
 
         self._crear_widgets()
         self._cargar_usuario_guardado()
+        self._cargar_cuentas()
         self._cargar_ajustes()
         self._cargar_publicadas()
         self._cargar_huellas()
@@ -2481,6 +2649,7 @@ class App:
         self._cargar_textos()
         self._cargar_borrador()
         self._cargar_estilos()
+        self._cargar_calendario()
         if fotos_iniciales:
             self._agregar_rutas(fotos_iniciales)
         self._reiniciar_historial()
@@ -3085,6 +3254,32 @@ class App:
             ayuda=AYUDAS_SECCION["cuenta"],
         )
 
+        self.fila_cuentas = tk.Frame(cuenta, bg=TARJETA)
+        self.fila_cuentas.pack(fill="x", pady=(0, 6))
+        tk.Label(self.fila_cuentas, text="Accounts", bg=TARJETA,
+                 fg=TEXTO_SUAVE, font=(FUENTE, 9)).pack(side="left")
+        self.combo_cuentas = ttk.Combobox(
+            self.fila_cuentas, textvariable=self.var_cuenta_sel,
+            state="readonly", width=20, values=[],
+        )
+        self.combo_cuentas.pack(side="left", padx=(8, 8))
+        self.combo_cuentas.bind("<<ComboboxSelected>>", self._elegir_cuenta)
+        ttk.Button(
+            self.fila_cuentas, text="Switch account",
+            command=self._elegir_cuenta,
+        ).pack(side="left")
+        tk.Label(
+            cuenta,
+            text=(
+                "Each account keeps its own session, photos, texts, auto "
+                "post queue and calendar. To add another account, press "
+                "«Change account», type its username and password and press "
+                "«Connect»."
+            ),
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 8), anchor="w",
+            justify="left", wraplength=560,
+        ).pack(fill="x", pady=(0, 10))
+
         self.fila_cuenta_conectada = tk.Frame(cuenta, bg=TARJETA)
         self.etiqueta_conectada = tk.Label(
             self.fila_cuenta_conectada, text="", bg=TARJETA, fg=EXITO,
@@ -3162,6 +3357,8 @@ class App:
         self.lista.tag_configure("fallo", foreground=COLOR_FALLO)
         self.lista.bind("<<TreeviewSelect>>", self._al_seleccionar_lista)
         self.lista.bind("<Button-1>", self._recordar_fila, add="+")
+        self.lista.bind("<ButtonPress-1>", self._empezar_arrastre_cal, add="+")
+        self.raiz.bind("<ButtonRelease-1>", self._soltar_en_calendario, add="+")
         self.lista.bind("<Left>", self._atajo_foto_anterior)
         self.lista.bind("<Right>", self._atajo_foto_siguiente)
         barra = ttk.Scrollbar(fila_lista, orient="vertical", command=self.lista.yview)
@@ -3180,6 +3377,17 @@ class App:
             fill="x", pady=6
         )
         ttk.Button(botones, text="Remove all", command=self.limpiar_fotos).pack(fill="x")
+
+        fila_crear = tk.Frame(botones, bg=TARJETA)
+        fila_crear.pack(fill="x", pady=(8, 0))
+        fila_crear.columnconfigure(0, weight=1, uniform="crear")
+        fila_crear.columnconfigure(1, weight=1, uniform="crear")
+        ttk.Button(
+            fila_crear, text="Collage…", command=self.abrir_collage
+        ).grid(row=0, column=0, sticky="ew")
+        ttk.Button(
+            fila_crear, text="Feed grid", command=self.abrir_cuadricula
+        ).grid(row=0, column=1, sticky="ew", padx=(6, 0))
 
         fila_orden = tk.Frame(botones, bg=TARJETA)
         fila_orden.pack(fill="x", pady=(6, 0))
@@ -3312,6 +3520,21 @@ class App:
             justify="left", wraplength=230,
         )
         self.etiqueta_ia_lote.pack(side="left", padx=(8, 0))
+
+        fila_voz = tk.Frame(texto, bg=TARJETA)
+        fila_voz.pack(fill="x", pady=(7, 0))
+        self._casilla(
+            fila_voz, "Write in my voice (learn from my past posts)",
+            self.var_voz_ia,
+        ).pack(side="left")
+        self.etiqueta_voz = tk.Label(
+            fila_voz, text="0 past texts", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 8),
+        )
+        self.etiqueta_voz.pack(side="left", padx=(8, 0))
+        ttk.Button(
+            fila_voz, text="My voice", command=self.abrir_voz
+        ).pack(side="right")
 
         cabecera_texto = tk.Frame(tarjeta_texto, bg=TARJETA)
         cabecera_texto.place(relx=1.0, x=-42, y=10, anchor="ne")
@@ -3474,12 +3697,16 @@ class App:
         self.combo_fondo.bind(
             "<<ComboboxSelected>>", lambda _e: self._guardar_ajustes()
         )
-        self._casilla(
-            fila_fondo, "Polaroid style", self.var_polaroid
-        ).pack(side="left")
-
+        tk.Label(fila_fondo, text="Look", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left")
+        self.combo_marco_tipo = ttk.Combobox(
+            fila_fondo, textvariable=self.var_marco_tipo, state="readonly",
+            width=10, values=list(MARCOS_FOTO),
+        )
+        self.combo_marco_tipo.pack(side="left", padx=(8, 0))
         self.var_borde_grosor.trace_add("write", lambda *_: self._cambiar_marco())
         self.var_polaroid.trace_add("write", self._cambiar_marco_usuario)
+        self.var_marco_tipo.trace_add("write", self._cambiar_marco_usuario)
         self.var_fondo.trace_add("write", self._cambiar_marco_usuario)
         self.var_firma_logo.trace_add("write", self._cambiar_marco_usuario)
 
@@ -3741,6 +3968,46 @@ class App:
         tk.Label(fila_tope, text="then it waits for the next day", bg=TARJETA,
                  fg=TEXTO_SUAVE, font=(FUENTE, 8)).pack(side="left")
 
+        fila_comentario = tk.Frame(accion, bg=TARJETA)
+        fila_comentario.pack(fill="x", pady=(10, 0))
+        tk.Label(fila_comentario, text="First comment", bg=TARJETA,
+                 fg=TEXTO_SUAVE, font=(FUENTE, 9)).pack(side="left")
+        self.entrada_comentario = ttk.Entry(
+            fila_comentario, width=24, textvariable=self.var_primer_comentario
+        )
+        self.entrada_comentario.pack(side="left", padx=8)
+        self._casilla(
+            fila_comentario, "Hashtags in the comment",
+            self.var_hashtags_comentario,
+        ).pack(side="left")
+        self.var_primer_comentario.trace_add(
+            "write", lambda *_: self._guardar_ajustes()
+        )
+
+        fila_video = tk.Frame(accion, bg=TARJETA)
+        fila_video.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_video, text="Reel cut (seconds)", bg=TARJETA,
+                 fg=TEXTO_SUAVE, font=(FUENTE, 9)).pack(side="left")
+        tk.Label(fila_video, text="from", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left", padx=(8, 0))
+        self.spin_video_inicio = ttk.Spinbox(
+            fila_video, from_=0, to=600, width=4,
+            textvariable=self.var_video_inicio, style="Pausa.TSpinbox",
+        )
+        self.spin_video_inicio.pack(side="left", padx=4)
+        tk.Label(fila_video, text="to", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left", padx=(4, 0))
+        self.spin_video_fin = ttk.Spinbox(
+            fila_video, from_=0, to=600, width=4,
+            textvariable=self.var_video_fin, style="Pausa.TSpinbox",
+        )
+        self.spin_video_fin.pack(side="left", padx=4)
+        tk.Label(fila_video, text="0 = to the end · videos go out as Reels or Stories",
+                 bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left", padx=(4, 0))
+        self.var_video_inicio.trace_add("write", lambda *_: self._guardar_ajustes())
+        self.var_video_fin.trace_add("write", lambda *_: self._guardar_ajustes())
+
         fila_auto = tk.Frame(accion, bg=TARJETA)
         fila_auto.pack(fill="x", pady=(10, 0))
         self.casilla_auto = self._casilla(
@@ -3802,6 +4069,14 @@ class App:
         tk.Label(fila_saltar_auto, text="Select a send to skip it",
                  bg=TARJETA, fg=TEXTO_SUAVE,
                  font=(FUENTE, 8)).pack(side="left", padx=(8, 0))
+        fila_extra = tk.Frame(accion, bg=TARJETA)
+        fila_extra.pack(fill="x", pady=(8, 0))
+        ttk.Button(
+            fila_extra, text="Calendar…", command=self.abrir_calendario
+        ).pack(side="left")
+        ttk.Button(
+            fila_extra, text="Post report…", command=self.abrir_informe_posts
+        ).pack(side="left", padx=(8, 0))
         self.var_auto_hora.trace_add("write", lambda *_: self._cambiar_auto())
         self.var_auto_destino.trace_add(
             "write", lambda *_: self._cambiar_auto()
@@ -4885,7 +5160,17 @@ class App:
             self.escribir(texto)
 
     def _proxima_foto_auto(self, carpeta):
-        """La primera foto de la carpeta que todavia no se publico."""
+        """La foto apuntada para hoy o la primera de la carpeta sin publicar."""
+        hoy = _ahora().strftime("%Y-%m-%d")
+        for ruta in fotos_calendario(self._calendario, hoy, carpeta):
+            if not Path(ruta).is_file():
+                continue
+            if self._clave_ruta(ruta) in self.publicadas:
+                continue
+            huella = self._huella_de(ruta)
+            if huella and huella in self.huellas:
+                continue
+            return ruta
         for ruta in self._fotos_de_carpeta(carpeta, self.var_subcarpetas.get()):
             if self._clave_ruta(ruta) in self.publicadas:
                 continue
@@ -4905,7 +5190,8 @@ class App:
             datos = datos_camara(ruta, self.var_gps.get())
             if datos and datos not in texto:
                 texto = f"{texto}\n\n{datos}".strip()
-        if self.var_hashtags.get() and texto:
+        if (self.var_hashtags.get() and texto
+                and not self.var_hashtags_comentario.get()):
             ya = {
                 etiqueta.lower()
                 for etiqueta in re.findall(r"#[^\s#]+", texto)
@@ -5537,6 +5823,21 @@ class App:
             _numero_ajuste(ajustes.get("borde_grosor", 0), 0, 100)
         ))
         self.var_polaroid.set(bool(ajustes.get("polaroid", False)))
+        tipo_marco = str(ajustes.get("marco_tipo") or "").strip()
+        if tipo_marco not in MARCOS_FOTO:
+            tipo_marco = (
+                "Polaroid" if bool(ajustes.get("polaroid", False)) else "Classic"
+            )
+        self.var_marco_tipo.set(tipo_marco)
+        self.var_primer_comentario.set(
+            str(ajustes.get("primer_comentario", "") or "")
+        )
+        self.var_hashtags_comentario.set(
+            bool(ajustes.get("hashtags_comentario", False))
+        )
+        self.var_voz_ia.set(bool(ajustes.get("voz_ia", True)))
+        self.var_video_inicio.set(str(ajustes.get("video_inicio", "0")))
+        self.var_video_fin.set(str(ajustes.get("video_fin", "0")))
         fondo = str(ajustes.get("fondo", FONDOS_FOTO[0]))
         if fondo in FONDOS_FOTO:
             self.var_fondo.set(fondo)
@@ -5547,6 +5848,8 @@ class App:
         self._actualizar_destino()
         self._actualizar_etiqueta_auto()
         self._actualizar_barra_fallos()
+        self._cargar_auto_cuenta()
+        self._actualizar_etiqueta_voz()
 
     def _recordar_ventana(self, evento=None):
         """Anota el tamaño y la posición cuando la ventana no está maximizada."""
@@ -5638,8 +5941,18 @@ class App:
             "firma_logo": self.ruta_logo_firma,
             "borde_color": self._color_borde(),
             "borde_grosor": self._grosor_marco(),
-            "polaroid": self.var_polaroid.get(),
+            "polaroid": marco_efectivo(
+                self.var_marco_tipo.get(), self.var_polaroid.get()
+            ) == "Polaroid",
+            "marco_tipo": marco_efectivo(
+                self.var_marco_tipo.get(), self.var_polaroid.get()
+            ),
             "fondo": self.var_fondo.get(),
+            "primer_comentario": self.var_primer_comentario.get().strip(),
+            "hashtags_comentario": bool(self.var_hashtags_comentario.get()),
+            "voz_ia": bool(self.var_voz_ia.get()),
+            "video_inicio": str(self.var_video_inicio.get()).strip(),
+            "video_fin": str(self.var_video_fin.get()).strip(),
             "estilo_defecto": self.estilo_defecto,
             "preset_favoritos": list(self.preset_favoritos),
             "export_calidad": self.export_calidad,
@@ -5688,6 +6001,8 @@ class App:
             )
         except OSError:
             pass
+        if self.cuenta_activa:
+            self._guardar_auto_cuenta()
 
     def _guardar_borrador(self):
         """Guarda el texto y las fotos para seguir la próxima vez."""
@@ -5815,6 +6130,7 @@ class App:
         self._detener_tray()
         self._guardar_ajustes()
         self._guardar_borrador()
+        self._guardar_cuenta_actual()
         self._auto_ia_cola.put(None)
         for identificador in (getattr(self, "_id_cola", None),
                               getattr(self, "_id_carpeta", None),
@@ -5826,6 +6142,1300 @@ class App:
                 except tk.TclError:
                     pass
         self.raiz.destroy()
+
+    # --------------------------------------------------------------- cuentas
+    def _archivos_cuenta(self):
+        return [globals()[nombre] for nombre in ARCHIVOS_CUENTA]
+
+    def _carpeta_cuenta(self, usuario=None):
+        usuario = (usuario or self.cuenta_activa or "").strip()
+        if not usuario:
+            return None
+        return CUENTAS_DIR / nombre_carpeta_cuenta(usuario)
+
+    def _refrescar_combo_cuentas(self):
+        if not hasattr(self, "combo_cuentas"):
+            return
+        try:
+            self.combo_cuentas.configure(values=list(self.cuentas))
+            self.var_cuenta_sel.set(self.cuenta_activa or "")
+        except tk.TclError:
+            pass
+
+    def _cargar_cuentas(self):
+        """Lee las cuentas guardadas y elige la activa."""
+        datos = leer_cuentas(CUENTAS_FILE)
+        cuentas = list(datos.get("cuentas") or [])
+        activa = str(datos.get("activa") or "")
+        usuario = ""
+        try:
+            if USER_FILE.exists():
+                usuario = USER_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            usuario = ""
+        if not cuentas and usuario:
+            cuentas = [usuario]
+            activa = usuario
+        if activa not in cuentas:
+            activa = cuentas[0] if cuentas else ""
+        if not usuario and activa:
+            try:
+                DATA_DIR.mkdir(parents=True, exist_ok=True)
+                USER_FILE.write_text(activa, encoding="utf-8")
+            except OSError:
+                pass
+        self.cuentas = cuentas
+        self.cuenta_activa = activa
+        self._refrescar_combo_cuentas()
+
+    def _guardar_cuenta_actual(self):
+        """Guarda los archivos de la cuenta activa en su carpeta."""
+        carpeta = self._carpeta_cuenta()
+        if carpeta is None:
+            return
+        try:
+            carpeta.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return
+        for ruta in self._archivos_cuenta():
+            try:
+                if ruta.exists():
+                    shutil.copy2(ruta, carpeta / ruta.name)
+            except OSError:
+                pass
+        self._guardar_auto_cuenta(carpeta)
+
+    def _materializar_cuenta(self, usuario, conservar_sesion=False):
+        """Pone en la carpeta de datos los archivos de una cuenta."""
+        carpeta = CUENTAS_DIR / nombre_carpeta_cuenta(usuario)
+        conservar = (
+            {SESSION_FILE.name, DEVICE_FILE.name, USER_FILE.name,
+             PASSWORD_FILE.name}
+            if conservar_sesion else set()
+        )
+        for ruta in self._archivos_cuenta():
+            if ruta.name in conservar:
+                continue
+            origen = carpeta / ruta.name
+            try:
+                if origen.is_file():
+                    shutil.copy2(origen, ruta)
+                else:
+                    ruta.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _registrar_cuenta(self, usuario):
+        """Apunta la cuenta que se conectó y guarda sus archivos."""
+        usuario = str(usuario or "").strip()
+        if not usuario:
+            return
+        if usuario not in self.cuentas:
+            self.cuentas.append(usuario)
+        self.cuenta_activa = usuario
+        guardar_cuentas(
+            CUENTAS_FILE, {"activa": usuario, "cuentas": list(self.cuentas)}
+        )
+        self._refrescar_combo_cuentas()
+        self._cargar_auto_cuenta()
+        self._guardar_cuenta_actual()
+        self._actualizar_etiqueta_voz()
+
+    def _elegir_cuenta(self, _evento=None):
+        """Botón y lista para cambiar de cuenta."""
+        usuario = self.var_cuenta_sel.get().strip()
+        if not usuario or usuario == self.cuenta_activa:
+            return
+        self.cambiar_cuenta_a(usuario)
+
+    def cambiar_cuenta_a(self, usuario):
+        """Cambia a otra cuenta guardada: archivos, datos, auto post y sesión."""
+        usuario = str(usuario or "").strip()
+        if not usuario or usuario == self.cuenta_activa:
+            return
+        if self.ocupado:
+            messagebox.showinfo(
+                "Accounts",
+                "Wait for the app to finish its work before changing the "
+                "account.",
+                parent=self.raiz,
+            )
+            self._refrescar_combo_cuentas()
+            return
+        self._guardar_cuenta_actual()
+        self._materializar_cuenta(usuario, conservar_sesion=False)
+        self.cuenta_activa = usuario
+        guardar_cuentas(
+            CUENTAS_FILE, {"activa": usuario, "cuentas": list(self.cuentas)}
+        )
+        self._refrescar_combo_cuentas()
+        self._recargar_cuenta()
+        self.escribir(f"Account changed to @{usuario}.")
+        if SESSION_FILE.exists():
+            self.estado(f"Checking the saved session of @{usuario}...", "#555")
+            self.conectar()
+        else:
+            self.estado(
+                f"Type the password of @{usuario} and press «Connect».", AVISO
+            )
+        self._mostrar_pagina("cuenta")
+
+    def _recargar_cuenta(self):
+        """Carga en la ventana las fotos, textos e historial de la cuenta activa."""
+        self.cliente = None
+        self.cuenta = ""
+        self._reconexion_pendiente = False
+        self.etiqueta_cuenta.configure(
+            text="Not connected", fg=CIAN, bg="#10263d"
+        )
+        self.fila_cuenta_conectada.pack_forget()
+        self.formulario_cuenta.pack(fill="x")
+        self.entrada_clave.delete(0, "end")
+        self.entrada_usuario.delete(0, "end")
+        if self.cuenta_activa:
+            self.entrada_usuario.insert(0, self.cuenta_activa)
+        self.fotos.clear()
+        self.lista.delete(*self.lista.get_children())
+        self._miniaturas.clear()
+        self.transformaciones.clear()
+        self.fallidas.clear()
+        self._textos_fallidos.clear()
+        self.textos_fotos.clear()
+        self.texto_comun = ""
+        self._foto_texto = ""
+        self._auto_hechos = set()
+        self._auto_saltados = set()
+        self._auto_hecho = ""
+        self._auto_fallido = ""
+        self._auto_fallido_slot = ""
+        self._motivo_auto = ""
+        self._auto_intento = None
+        self._auto_reintento = None
+        self._auto_avisado = ""
+        self._auto_aviso = ""
+        self._cargar_publicadas()
+        self._cargar_huellas()
+        self._cargar_posts()
+        self._cargar_textos()
+        self._cargar_calendario()
+        self._cargar_borrador()
+        self._cargar_auto_cuenta()
+        self._cargar_clave_guardada()
+        self._reiniciar_historial()
+        self._refrescar_estado()
+        self._mostrar_vista()
+        self._actualizar_etiqueta_auto()
+        self._actualizar_etiqueta_voz()
+        self._pintar_calendario()
+
+    def _cargar_clave_guardada(self):
+        """Pone la clave guardada de la cuenta activa en el formulario."""
+        if not self.entrada_usuario.get().strip() or not PASSWORD_FILE.exists():
+            return
+        try:
+            clave = descifrar_clave(PASSWORD_FILE.read_bytes())
+        except OSError:
+            clave = ""
+        if clave:
+            self.entrada_clave.delete(0, "end")
+            self.entrada_clave.insert(0, clave)
+            self.var_recordar_clave.set(True)
+
+    def _auto_para_cuenta(self):
+        return {
+            "auto_post": self.var_auto.get(),
+            "auto_hora": self._hora_auto(),
+            "auto_horas": self._texto_horas_auto(self._horas_auto()),
+            "auto_destino": self._destino_auto(),
+            "auto_dias": [
+                indice for indice, clave in enumerate(DIAS_AUTO)
+                if self.var_auto_dias[clave].get()
+            ],
+            "auto_hecho": self._auto_hecho,
+            "auto_hechos": sorted(self._auto_hechos),
+            "auto_saltados": sorted(self._auto_saltados),
+            "auto_fallido": self._auto_fallido,
+            "auto_fallido_slot": self._auto_fallido_slot,
+            "motivo_auto": self._motivo_auto,
+            "carpeta": self.var_carpeta.get(),
+            "vigilar": self.var_vigilar.get(),
+            "subcarpetas": self.var_subcarpetas.get(),
+        }
+
+    def _guardar_auto_cuenta(self, carpeta=None):
+        """Guarda el auto post y su cola de la cuenta activa."""
+        carpeta = carpeta or self._carpeta_cuenta()
+        if carpeta is None:
+            return
+        try:
+            carpeta.mkdir(parents=True, exist_ok=True)
+            (carpeta / "auto.json").write_text(
+                json.dumps(
+                    self._auto_para_cuenta(), ensure_ascii=False, indent=2
+                ),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+    def _cargar_auto_cuenta(self):
+        """Lee el auto post y su cola de la cuenta activa."""
+        carpeta = self._carpeta_cuenta()
+        if carpeta is None:
+            return
+        try:
+            datos = json.loads(
+                (carpeta / "auto.json").read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return
+        if not isinstance(datos, dict):
+            return
+        self._cargando_ajustes = True
+        try:
+            self.var_auto.set(bool(datos.get("auto_post", False)))
+            horas = datos.get("auto_horas")
+            if isinstance(horas, str) and horas.strip():
+                self.var_auto_hora.set(
+                    self._texto_horas_auto(self._leer_horas_auto(horas))
+                )
+            self.var_auto_destino.set(
+                "Story" if str(datos.get("auto_destino") or "") == "historia"
+                else "Feed post"
+            )
+            dias = datos.get("auto_dias", [])
+            elegidos = (
+                {int(d) for d in dias if isinstance(d, (int, float))}
+                if isinstance(dias, list) else set()
+            )
+            for indice, clave in enumerate(DIAS_AUTO):
+                self.var_auto_dias[clave].set(indice in elegidos)
+            self._auto_hechos = {
+                str(c) for c in datos.get("auto_hechos", [])
+                if isinstance(c, str)
+            }
+            self._auto_saltados = {
+                str(c) for c in datos.get("auto_saltados", [])
+                if isinstance(c, str)
+            }
+            self._auto_hecho = str(datos.get("auto_hecho", "") or "")
+            self._auto_fallido = str(datos.get("auto_fallido", "") or "")
+            self._auto_fallido_slot = str(
+                datos.get("auto_fallido_slot", "") or ""
+            )
+            self._motivo_auto = str(datos.get("motivo_auto", "") or "")
+            self._auto_avisado = self._auto_fallido
+            self.var_carpeta.set(str(datos.get("carpeta", "") or ""))
+            self.var_vigilar.set(bool(datos.get("vigilar", False)))
+            self.var_subcarpetas.set(bool(datos.get("subcarpetas", False)))
+            self._mostrar_carpeta()
+            self._auto_purgar()
+        finally:
+            self._cargando_ajustes = False
+        self._actualizar_destino()
+        self._actualizar_etiqueta_auto()
+        self._actualizar_cola_auto()
+        self._actualizar_barra_fallos()
+
+    def _leer_corte_video(self):
+        """Inicio y fin en segundos del corte del reel. 0 en el fin es todo."""
+        def numero(valor):
+            try:
+                return max(0.0, float(str(valor).replace(",", ".")))
+            except (TypeError, ValueError):
+                return 0.0
+        return (
+            numero(self.var_video_inicio.get()),
+            numero(self.var_video_fin.get()),
+        )
+
+    # ------------------------------------------------------------ comentario
+    def _comentario_post(self):
+        """Primer comentario: el texto de la caja y, si se pide, los hashtags."""
+        partes = []
+        base = self.var_primer_comentario.get().strip()
+        if base:
+            partes.append(base)
+        if self.var_hashtags_comentario.get() and self.var_hashtags.get():
+            etiquetas = " ".join(self._lista_hashtags())
+            if etiquetas:
+                partes.append(etiquetas)
+        return "\n".join(partes).strip()[:MAX_TEXTO]
+
+    def _comentar_post(self, resultado):
+        """Añade el primer comentario. Si falla, el post ya está publicado."""
+        comentario = getattr(self, "_comentario_tanda", "")
+        if not comentario or resultado is None or self.cliente is None:
+            return
+        media_id = str(getattr(resultado, "pk", "") or "")
+        if not media_id:
+            return
+        try:
+            self.cliente.media_comment(media_id, comentario)
+            self._avisar("log", "First comment added to the post.")
+        except Exception as error:  # noqa: BLE001 - el post ya salió
+            self._avisar(
+                "log",
+                "The post is up, but the first comment failed: "
+                + mensaje_claro(error),
+            )
+
+    # --------------------------------------------------------------- mi voz
+    def _texto_voz(self):
+        """Ejemplos de los textos publicados para la IA, o ""."""
+        try:
+            activo = bool(self.var_voz_ia.get())
+        except tk.TclError:
+            activo = False
+        if not activo:
+            return ""
+        return "\n".join(leer_voz(VOZ_FILE, limite=8))
+
+    def _actualizar_etiqueta_voz(self):
+        if not hasattr(self, "etiqueta_voz"):
+            return
+        cuantos = len(leer_voz(VOZ_FILE, limite=0))
+        texto = "1 past text" if cuantos == 1 else f"{cuantos} past texts"
+        try:
+            self.etiqueta_voz.configure(text=texto)
+        except tk.TclError:
+            pass
+
+    def _guardar_ejemplo_voz(self, texto):
+        """Guarda un texto publicado como ejemplo de la voz del usuario."""
+        if str(texto or "").strip():
+            guardar_voz(VOZ_FILE, texto, 30)
+
+    def abrir_voz(self):
+        """Ventana con los textos que la IA usa para escribir como tú."""
+        if self._ventana_voz is not None:
+            try:
+                if self._ventana_voz.winfo_exists():
+                    self._ventana_voz.deiconify()
+                    self._ventana_voz.lift()
+                    self._ventana_voz.focus_force()
+                    return
+            except tk.TclError:
+                pass
+        ventana = tk.Toplevel(self.raiz)
+        self._ventana_voz = ventana
+        ventana.title("My voice")
+        ventana.configure(bg=FONDO)
+        ventana.transient(self.raiz)
+        marco = tk.Frame(ventana, bg=TARJETA, padx=18, pady=14)
+        marco.pack(fill="both", expand=True, padx=12, pady=12)
+        tk.Label(marco, text="MY VOICE", bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 9, "bold"), anchor="w").pack(fill="x")
+        self._linea_degradada(marco).pack(fill="x", pady=(6, 8))
+        tk.Label(
+            marco,
+            text="These are your published captions. With «Write in my "
+                 "voice» on, the AI copies their tone, rhythm and length "
+                 "for new photos. The hashtags are not kept.",
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 8), anchor="w",
+            justify="left", wraplength=460,
+        ).pack(fill="x", pady=(0, 8))
+        caja = tk.Listbox(
+            marco, height=10, bg=TARJETA_ALT, fg=TEXTO,
+            selectbackground=ACENTO, selectforeground=ACENTO_TEXTO,
+            highlightthickness=1, highlightbackground=BORDE, bd=0,
+            font=(FUENTE, 9), activestyle="none",
+        )
+        caja.pack(fill="both", expand=True)
+        self.lista_voz = caja
+
+        def refrescar():
+            caja.delete(0, "end")
+            for ejemplo in leer_voz(VOZ_FILE, limite=0):
+                caja.insert("end", ejemplo)
+            if caja.size() == 0:
+                caja.insert("end", "No past texts yet. Publish or auto post once.")
+
+        def borrar():
+            if not messagebox.askyesno(
+                "My voice", "Remove all saved examples?", parent=ventana
+            ):
+                return
+            borrar_voz(VOZ_FILE)
+            refrescar()
+            self._actualizar_etiqueta_voz()
+            self.escribir("My voice: examples removed.")
+
+        def cerrar():
+            self._ventana_voz = None
+            try:
+                ventana.destroy()
+            except tk.TclError:
+                pass
+
+        refrescar()
+        botones = tk.Frame(marco, bg=TARJETA)
+        botones.pack(fill="x", pady=(10, 0))
+        ttk.Button(botones, text="Remove all", command=borrar).pack(side="left")
+        ttk.Button(botones, text="Close", command=cerrar).pack(side="right")
+        ventana.protocol("WM_DELETE_WINDOW", cerrar)
+
+    # ----------------------------------------------------------- informe
+    def _destino_reporte(self, rutas=()):
+        destino = str(self._destino_tanda or self.var_destino.get() or "")
+        etiqueta = {
+            "feed": "Carousel", "separadas": "Photo", "historia": "Story",
+        }.get(destino, destino or "Post")
+        if any(es_video(r) for r in rutas):
+            etiqueta = "Video story" if destino == "historia" else "Reel"
+        elif etiqueta == "Carousel" and len(list(rutas)) <= 1:
+            etiqueta = "Photo"
+        if self.var_auto.get() and self._auto_intento:
+            etiqueta = "Auto " + etiqueta.lower()
+        return etiqueta
+
+    def _anotar_reporte(self, ok, rutas=(), codigo="", motivo="", destino=""):
+        """Apunta una línea del informe: foto, destino, fecha y resultado."""
+        datos = {
+            "fecha": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "cuenta": self.cuenta or self.cuenta_activa or "",
+            "destino": str(destino or self._destino_reporte(rutas) or ""),
+            "ok": bool(ok),
+            "fotos": [Path(str(r)).name for r in rutas if r],
+            "codigo": str(codigo or ""),
+            "motivo": str(motivo or ""),
+        }
+        anotar_post(HISTORIAL_POSTS_FILE, datos)
+        ventana = self._ventana_informe
+        if ventana is not None:
+            try:
+                if ventana.winfo_exists():
+                    self._pintar_informe()
+            except tk.TclError:
+                pass
+
+    def abrir_informe_posts(self):
+        """Ventana con el conteo de posts, los fallidos y el botón de reintento."""
+        if self._ventana_informe is not None:
+            try:
+                if self._ventana_informe.winfo_exists():
+                    self._ventana_informe.deiconify()
+                    self._ventana_informe.lift()
+                    self._ventana_informe.focus_force()
+                    self._pintar_informe()
+                    return
+            except tk.TclError:
+                pass
+        ventana = tk.Toplevel(self.raiz)
+        self._ventana_informe = ventana
+        ventana.title("Post report")
+        ventana.configure(bg=FONDO)
+        ventana.transient(self.raiz)
+        ventana.geometry("760x540")
+        marco = tk.Frame(ventana, bg=TARJETA, padx=18, pady=14)
+        marco.pack(fill="both", expand=True, padx=12, pady=12)
+        tk.Label(marco, text="POST REPORT", bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 9, "bold"), anchor="w").pack(fill="x")
+        self._linea_degradada(marco).pack(fill="x", pady=(6, 8))
+        self.etiqueta_informe = tk.Label(
+            marco, text="", bg=TARJETA, fg=TEXTO, font=(FUENTE, 10),
+            anchor="w", justify="left",
+        )
+        self.etiqueta_informe.pack(fill="x")
+        self.etiqueta_informe_fallos = tk.Label(
+            marco, text="", bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 8),
+            anchor="w", justify="left", wraplength=700,
+        )
+        self.etiqueta_informe_fallos.pack(fill="x", pady=(4, 8))
+        caja = tk.Frame(marco, bg=TARJETA)
+        caja.pack(fill="both", expand=True)
+        self.tabla_informe = ttk.Treeview(
+            caja,
+            columns=("fecha", "foto", "destino", "estado", "detalle"),
+            show="headings", height=12, style="Fotos.Treeview",
+        )
+        for columna, titulo, ancho in (
+            ("fecha", "Date", 140), ("foto", "Photo", 170),
+            ("destino", "Where", 100), ("estado", "Result", 80),
+            ("detalle", "Detail", 220),
+        ):
+            self.tabla_informe.heading(columna, text=titulo)
+            self.tabla_informe.column(
+                columna, width=ancho, anchor="w", stretch=(columna == "detalle")
+            )
+        self.tabla_informe.pack(side="left", fill="both", expand=True)
+        barra = ttk.Scrollbar(
+            caja, orient="vertical", command=self.tabla_informe.yview
+        )
+        barra.pack(side="right", fill="y", padx=(6, 0))
+        self.tabla_informe.configure(yscrollcommand=barra.set)
+        self.tabla_informe.tag_configure("fallo", foreground=COLOR_FALLO)
+        botones = tk.Frame(marco, bg=TARJETA)
+        botones.pack(fill="x", pady=(10, 0))
+        self.boton_informe_reintentar = ttk.Button(
+            botones, text="Retry failed", command=self._reintentar_desde_informe
+        )
+        self.boton_informe_reintentar.pack(side="left")
+        ttk.Button(
+            botones, text="Refresh", command=self._pintar_informe
+        ).pack(side="left", padx=(8, 0))
+        ttk.Button(
+            botones, text="Close", command=self._cerrar_informe_posts
+        ).pack(side="right")
+        self._pintar_informe()
+        ventana.protocol("WM_DELETE_WINDOW", self._cerrar_informe_posts)
+
+    def _cerrar_informe_posts(self):
+        ventana = self._ventana_informe
+        self._ventana_informe = None
+        if ventana is not None:
+            try:
+                ventana.destroy()
+            except tk.TclError:
+                pass
+
+    def _pintar_informe(self):
+        ventana = self._ventana_informe
+        if ventana is None:
+            return
+        try:
+            if not ventana.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        posts = leer_posts(HISTORIAL_POSTS_FILE, limite=300)
+        resumen = resumen_posts(posts)
+        self.etiqueta_informe.configure(
+            text=(
+                f"Published: {resumen['ok']}  ·  "
+                f"Failed: {resumen['fallidas']}  ·  "
+                f"Last 7 days: {resumen['semana']}  ·  "
+                f"Total: {resumen['total']}"
+            )
+        )
+        if resumen["ultima"]:
+            self.etiqueta_informe_fallos.configure(
+                text=(
+                    f"Last post: {resumen['ultima']}  ·  Account: "
+                    f"@{self.cuenta or self.cuenta_activa or 'none'}"
+                )
+            )
+        else:
+            self.etiqueta_informe_fallos.configure(
+                text=(
+                    "No posts yet. Publish or auto post once and they "
+                    "show here."
+                )
+            )
+        tabla = self.tabla_informe
+        tabla.delete(*tabla.get_children())
+        for post in reversed(posts):
+            fecha = str(post.get("fecha") or "")
+            lista = post.get("fotos") or []
+            fotos = ", ".join(str(f) for f in lista[:3])
+            if len(lista) > 3:
+                fotos += "…"
+            estado = "Posted" if post.get("ok") else "Failed"
+            detalle = (
+                str(post.get("codigo") or "") if post.get("ok")
+                else str(post.get("motivo") or "")
+            )
+            tabla.insert(
+                "", "end",
+                values=(fecha, fotos, str(post.get("destino") or ""),
+                        estado, detalle),
+                tags=() if post.get("ok") else ("fallo",),
+            )
+        pendientes = self._cuenta_fallidas() + (1 if self._auto_fallido else 0)
+        try:
+            self.boton_informe_reintentar.configure(
+                state="normal" if pendientes and not self.ocupado else "disabled",
+                text=(f"Retry failed ({pendientes})" if pendientes
+                      else "Retry failed"),
+            )
+        except tk.TclError:
+            pass
+
+    def _reintentar_desde_informe(self):
+        self._cerrar_informe_posts()
+        self.reintentar_fallidos()
+
+    # ------------------------------------------------------ collage y rejilla
+    def abrir_collage(self):
+        """Ventana para unir varias fotos en un collage cuadrado."""
+        fotos = [r for r in self.fotos if not es_video(r)]
+        if len(fotos) < 2:
+            messagebox.showinfo(
+                "Collage", "Add at least two photos to make a collage.",
+                parent=self.raiz,
+            )
+            return
+        if self._ventana_collage is not None:
+            try:
+                if self._ventana_collage.winfo_exists():
+                    self._ventana_collage.deiconify()
+                    self._ventana_collage.lift()
+                    self._ventana_collage.focus_force()
+                    return
+            except tk.TclError:
+                pass
+        ventana = tk.Toplevel(self.raiz)
+        self._ventana_collage = ventana
+        ventana.title("Collage")
+        ventana.configure(bg=FONDO)
+        ventana.transient(self.raiz)
+        marco = tk.Frame(ventana, bg=TARJETA, padx=18, pady=14)
+        marco.pack(fill="both", expand=True, padx=12, pady=12)
+        tk.Label(marco, text="COLLAGE", bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 9, "bold"), anchor="w").pack(fill="x")
+        self._linea_degradada(marco).pack(fill="x", pady=(6, 8))
+        tk.Label(
+            marco,
+            text="Choose two or more photos. The collage is saved in the "
+                 "list as a new photo, with no edits.",
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 8), anchor="w",
+            justify="left", wraplength=460,
+        ).pack(fill="x")
+        lista = tk.Listbox(
+            marco, selectmode="extended", height=8, bg=TARJETA_ALT, fg=TEXTO,
+            selectbackground=ACENTO, selectforeground=ACENTO_TEXTO,
+            highlightthickness=1, highlightbackground=BORDE, bd=0,
+            font=(FUENTE, 9), exportselection=False, activestyle="none",
+        )
+        lista.pack(fill="both", expand=True, pady=(8, 8))
+        for ruta in fotos:
+            lista.insert("end", Path(ruta).name)
+        marcadas = set(self.lista.selection())
+        elegidas = [i for i, r in enumerate(fotos) if r in marcadas]
+        if len(elegidas) < 2:
+            elegidas = list(range(min(4, len(fotos))))
+        for indice in elegidas:
+            lista.selection_set(indice)
+        self.lista_collage = lista
+        self._fotos_collage = fotos
+        fila = tk.Frame(marco, bg=TARJETA)
+        fila.pack(fill="x")
+        tk.Label(fila, text="Columns", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left")
+        var_cols = tk.StringVar(value="2")
+        ttk.Combobox(
+            fila, textvariable=var_cols, state="readonly", width=4,
+            values=["1", "2", "3"],
+        ).pack(side="left", padx=(6, 14))
+        tk.Label(fila, text="Gap", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left")
+        var_gap = tk.DoubleVar(value=16)
+        tk.Scale(
+            fila, from_=0, to=80, resolution=2, orient="horizontal",
+            variable=var_gap, showvalue=0, length=110, width=12,
+            sliderlength=18, sliderrelief="flat", bg=ACENTO_CLARO, fg=TEXTO,
+            troughcolor="#060d18", bd=0, highlightthickness=0,
+            activebackground=ACENTO_CLARO,
+        ).pack(side="left", padx=(6, 14))
+        tk.Label(fila, text="Background", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left")
+        var_fondo = tk.StringVar(value="White")
+        ttk.Combobox(
+            fila, textvariable=var_fondo, state="readonly", width=10,
+            values=list(COLORES_BORDE),
+        ).pack(side="left", padx=(6, 0))
+
+        def cerrar():
+            self._ventana_collage = None
+            try:
+                ventana.destroy()
+            except tk.TclError:
+                pass
+
+        def hacer():
+            seleccion = [
+                self._fotos_collage[i]
+                for i in lista.curselection()
+                if i < len(self._fotos_collage)
+            ]
+            if len(seleccion) < 2:
+                messagebox.showinfo(
+                    "Collage", "Choose at least two photos.", parent=ventana
+                )
+                return
+            try:
+                columnas = int(var_cols.get())
+            except ValueError:
+                columnas = 2
+            color = COLORES_BORDE.get(var_fondo.get(), "#ffffff")
+            try:
+                COLLAGES_DIR.mkdir(parents=True, exist_ok=True)
+                destino = COLLAGES_DIR / (
+                    "collage_" + time.strftime("%Y%m%d_%H%M%S") + ".jpg"
+                )
+                ruta = crear_collage(
+                    seleccion, destino, columnas=columnas, tamano=1080,
+                    margen=int(var_gap.get()), fondo=color,
+                    calidad=self.export_calidad,
+                )
+            except (ValueError, OSError) as error:
+                messagebox.showerror("Collage", str(error), parent=ventana)
+                return
+            self._agregar_rutas([str(ruta)])
+            self.escribir(
+                f"Collage ready: {Path(ruta).name} ({len(seleccion)} photos)."
+            )
+            self.estado("Collage added to the list.", "#2a7")
+            cerrar()
+
+        botones = tk.Frame(marco, bg=TARJETA)
+        botones.pack(fill="x", pady=(10, 0))
+        ttk.Button(
+            botones, text="Make collage", command=hacer, style="Acento.TButton"
+        ).pack(side="right")
+        ttk.Button(botones, text="Close", command=cerrar).pack(
+            side="right", padx=(0, 8)
+        )
+        ventana.protocol("WM_DELETE_WINDOW", cerrar)
+
+    def abrir_cuadricula(self):
+        """Vista previa del perfil como una rejilla de 3 columnas."""
+        if not self.fotos:
+            messagebox.showinfo("Feed grid", "Add photos first.", parent=self.raiz)
+            return
+        if self._ventana_cuadricula is not None:
+            try:
+                if self._ventana_cuadricula.winfo_exists():
+                    self._ventana_cuadricula.destroy()
+            except tk.TclError:
+                pass
+        ventana = tk.Toplevel(self.raiz)
+        self._ventana_cuadricula = ventana
+        ventana.title("Feed grid")
+        ventana.configure(bg=FONDO)
+        ventana.transient(self.raiz)
+        marco = tk.Frame(ventana, bg=TARJETA, padx=16, pady=14)
+        marco.pack(fill="both", expand=True, padx=12, pady=12)
+        tk.Label(marco, text="FEED GRID", bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 9, "bold"), anchor="w").pack(fill="x")
+        self._linea_degradada(marco).pack(fill="x", pady=(6, 8))
+        orden = list(reversed(self.fotos))[:12]
+        tk.Label(
+            marco,
+            text=(
+                "How your profile shows the list, newest first. "
+                f"{len(orden)} of {len(self.fotos)} photo(s)."
+            ),
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 8), anchor="w",
+            justify="left", wraplength=480,
+        ).pack(fill="x", pady=(0, 8))
+        rejilla = tk.Frame(marco, bg=TARJETA)
+        rejilla.pack()
+        lado = 148
+        refs = []
+        for indice, ruta in enumerate(orden):
+            miniatura = miniatura_foto(ruta, lado=lado, fondo=TARJETA_ALT)
+            celda = tk.Frame(rejilla, bg=TARJETA)
+            celda.grid(row=indice // 3, column=indice % 3, padx=2, pady=2)
+            if miniatura is not None:
+                foto = ImageTk.PhotoImage(miniatura)
+                refs.append(foto)
+                tk.Label(celda, image=foto, bg=TARJETA_ALT, bd=0).pack()
+            else:
+                tk.Label(
+                    celda, text=Path(ruta).name, bg=TARJETA_ALT,
+                    fg=TEXTO_SUAVE, width=20, height=8, font=(FUENTE, 8),
+                    wraplength=lado - 8,
+                ).pack()
+        ventana.fotos_ref = refs
+
+        def cerrar():
+            self._ventana_cuadricula = None
+            try:
+                ventana.destroy()
+            except tk.TclError:
+                pass
+
+        ttk.Button(marco, text="Close", command=cerrar).pack(pady=(10, 0))
+        ventana.protocol("WM_DELETE_WINDOW", cerrar)
+
+    # --------------------------------------------------------------- videos
+    @staticmethod
+    def _firma_en_capa(capa, firma, posicion, estilo):
+        """Dibuja la firma (texto o logo) sobre una capa transparente."""
+        estilo = estilo or {}
+        try:
+            opacidad = min(max(float(estilo.get("opacidad", 1.0)), 0.0), 1.0)
+            factor = float(estilo.get("tamano", 1.0))
+        except (TypeError, ValueError):
+            opacidad, factor = 0.85, 1.0
+        logo = str(estilo.get("logo") or "").strip()
+        if logo:
+            try:
+                with Image.open(logo) as abierta:
+                    imagen = abierta.convert("RGBA")
+                ancho = max(8, int(round(capa.width * 0.16 * factor)))
+                alto = max(1, int(round(imagen.height * ancho / imagen.width)))
+                imagen = imagen.resize((ancho, alto), Image.Resampling.LANCZOS)
+                if opacidad < 0.999:
+                    alfa = imagen.split()[-1].point(
+                        lambda a: int(round(a * opacidad))
+                    )
+                    imagen.putalpha(alfa)
+                margen = max(6, capa.width // 32)
+                x = (capa.width - margen - ancho if "derecha" in posicion
+                     else margen)
+                y = (margen if "arriba" in posicion
+                     else capa.height - margen - alto)
+                capa.alpha_composite(imagen, (max(0, x), max(0, y)))
+                return
+            except (OSError, UnidentifiedImageError, ValueError):
+                pass
+        texto = (firma or "").strip()
+        if not texto or opacidad <= 0.02:
+            return
+        letra = estilo.get("letra", "Segoe UI")
+        tamano = max(8, int(capa.width / 22 * factor))
+        fuente = fuente_firma(tamano, letra)
+        marco = max(1, tamano // 14)
+        margen = max(6, capa.width // 32)
+        alfa = int(round(255 * opacidad))
+        dibujo = ImageDraw.Draw(capa)
+        caja = dibujo.textbbox((0, 0), texto, font=fuente, stroke_width=marco)
+        ancho = caja[2] - caja[0]
+        alto = caja[3] - caja[1]
+        x = (capa.width - margen - ancho - caja[0] if "derecha" in posicion
+             else margen - caja[0])
+        y = (margen - caja[1] if "arriba" in posicion
+             else capa.height - margen - alto - caja[1])
+        dibujo.text(
+            (x, y), texto, font=fuente, fill=(255, 255, 255, alfa),
+            stroke_width=marco, stroke_fill=(0, 0, 0, alfa),
+        )
+
+    def _overlay_video(self, borde, firma, posicion, estilo, carpeta):
+        """Marco y firma para un reel, en un PNG transparente de 1080x1920."""
+        ancho, alto = ANCHO_REEL, ALTO_REEL
+        if not borde:
+            return None, "#000000"
+        marco = getattr(self, "_video_marco", {}) or {}
+        tipo = marco_efectivo(str(marco.get("tipo") or "Classic"), False)
+        rgb = _rgb_de(str(marco.get("color") or "#ffffff"))
+        if tipo == "Film":
+            rgb = (13, 13, 15)
+        elif tipo == "Postcard" and rgb == (255, 255, 255):
+            rgb = (244, 239, 230)
+        hexa = "#%02x%02x%02x" % rgb
+        grosor = _numero_ajuste(marco.get("grosor", 0), 0, 100)
+        lado = ancho
+        margen = int(round(lado * (grosor / 100.0) * 0.18))
+        minimo = {
+            "Film": 84, "Magazine": 60, "Postcard": 64, "Gallery": 72,
+        }.get(tipo, 0)
+        margen = max(margen, minimo, 24)
+        capa = Image.new("RGBA", (ancho, alto), rgb + (255,))
+        _decorar_marco(
+            capa, (margen, margen, ancho - margen, alto - margen),
+            tipo, rgb, margen, lado,
+        )
+        agujero = ImageDraw.Draw(capa)
+        agujero.rectangle(
+            (margen, margen, ancho - margen, alto - margen),
+            fill=(0, 0, 0, 0),
+        )
+        self._firma_en_capa(capa, firma, posicion, estilo)
+        ruta = Path(carpeta) / "marco_video.png"
+        try:
+            capa.save(ruta, "PNG")
+        except OSError:
+            return None, hexa
+        return ruta, hexa
+
+    def _preparar_video_archivo(self, ruta, carpeta, borde, firma, posicion,
+                                estilo):
+        """Deja el reel listo: corte, marco, firma y tamaño vertical."""
+        inicio, fin = getattr(self, "_video_corte", (0.0, 0.0))
+        overlay, color = self._overlay_video(
+            borde, firma, posicion, estilo, carpeta
+        )
+        return preparar_video(
+            ruta, carpeta, overlay=overlay, fondo=color,
+            desde=inicio, hasta=fin,
+        )
+
+    def _publicar_videos(self, videos, texto, borde, firma, posicion, pausa,
+                         carpeta, estilo=None):
+        """Publica cada video como una Reel, con la pausa elegida."""
+        total = len(videos)
+        hechas = 0
+        fallidas = 0
+        rutas_fallidas = []
+        motivo = ""
+        segundos_post = 0.0
+        for numero, ruta in enumerate(videos, start=1):
+            if self.detener.is_set():
+                self._avisar("log", "Batch stopped by you.")
+                break
+            if not self._esperar_tope():
+                self._avisar("log", "Batch stopped by you.")
+                break
+            nombre = Path(ruta).name
+            propia = self.textos_fotos.get(ruta)
+            texto_foto = propia if propia is not None else texto
+            if self.var_camara.get():
+                datos = datos_camara(ruta, self.var_gps.get())
+                if datos and datos not in (texto_foto or ""):
+                    texto_foto = f"{texto_foto}\n\n{datos}".strip()[:MAX_TEXTO]
+            promedio = segundos_post / (numero - 1) if numero > 1 else 0.0
+            self._aviso_avance(
+                f"Reel {numero} of {total}: {nombre}",
+                pausa, total - numero, promedio,
+            )
+            antes = time.time()
+            try:
+                archivo = self._preparar_video_archivo(
+                    ruta, carpeta, borde, firma, posicion, estilo
+                )
+                self._avisar("log", f"Posting {nombre} as a Reel...")
+                resultado = self._intentar(
+                    lambda: self.cliente.clip_upload(archivo, texto_foto),
+                    f"Reel {numero} of {total}",
+                )
+                codigo = str(getattr(resultado, "code", "") or "")
+                pk = str(getattr(resultado, "pk", "") or "")
+                hechas += 1
+                self._avisar(
+                    "log", f"Reel {numero} posted. Code: {codigo or pk}"
+                )
+                self._avisar("publicada", (ruta, codigo or pk))
+                self._avisar("posthecho", (codigo, pk, 1))
+                self._comentar_post(resultado)
+                self._guardar_ejemplo_voz(texto_foto)
+                archivo.unlink(missing_ok=True)
+            except Detenido:
+                self._avisar("log", "Batch stopped by you.")
+                break
+            except Exception as error:  # noqa: BLE001 - sigue con el siguiente
+                fallidas += 1
+                rutas_fallidas.append(ruta)
+                motivo = self._motivo_fallo(error)
+                self._avisar(
+                    "log", f"Could not post {nombre}: {mensaje_claro(error)}"
+                )
+            segundos_post += time.time() - antes
+            if numero >= total:
+                break
+            if self.detener.is_set():
+                self._avisar("log", "Batch stopped by you.")
+                break
+            if not self._pausa_entre(
+                "reel", numero, total, pausa, total - numero,
+                segundos_post / numero,
+            ):
+                break
+        if rutas_fallidas:
+            self._avisar(
+                "fallo", {"rutas": rutas_fallidas, "motivo": motivo}
+            )
+        return hechas, total, fallidas
+
+    def _publicar_historia_video(self, ruta, texto, borde, firma, posicion,
+                                 estilo, carpeta):
+        """Publica un video en la historia."""
+        if not self._esperar_tope():
+            raise Detenido()
+        propio = self.textos_fotos.get(ruta)
+        texto_foto = (propio if propio is not None else texto)[:MAX_TEXTO]
+        self._avisar("log", f"Preparing {Path(ruta).name}...")
+        archivo = self._preparar_video_archivo(
+            ruta, carpeta, borde, firma, posicion, estilo
+        )
+        self._avisar("log", "Posting the video to the story...")
+        resultado = self._intentar(
+            lambda: self.cliente.video_upload_to_story(archivo, texto_foto),
+            "Story video upload",
+        )
+        enlace = str(getattr(resultado, "pk", "") or "")
+        self._avisar("publicadas", ([ruta], enlace))
+        self._avisar("posthecho", (enlace, enlace, 1))
+        self._guardar_ejemplo_voz(texto_foto)
+        self._avisar("log", "Story video posted.")
+        self._avisar("publicado", enlace)
+
+    # ------------------------------------------------------------- calendario
+    def _cargar_calendario(self):
+        """Lee las fotos apuntadas a cada día."""
+        self._calendario = leer_calendario(CALENDARIO_FILE)
+
+    def abrir_calendario(self):
+        """Calendario del mes con los envíos del auto post y las fotos fijadas."""
+        if self._ventana_calendario is not None:
+            try:
+                if self._ventana_calendario.winfo_exists():
+                    self._ventana_calendario.deiconify()
+                    self._ventana_calendario.lift()
+                    self._ventana_calendario.focus_force()
+                    self._pintar_calendario()
+                    return
+            except tk.TclError:
+                pass
+        ahora = _ahora()
+        self._cal_actual = datetime(ahora.year, ahora.month, 1)
+        self._dia_cal_select = ""
+        self._celdas_calendario = {}
+        ventana = tk.Toplevel(self.raiz)
+        self._ventana_calendario = ventana
+        ventana.title("Post calendar")
+        ventana.configure(bg=FONDO)
+        ventana.transient(self.raiz)
+        ventana.geometry("840x640")
+        marco = tk.Frame(ventana, bg=FONDO, padx=12, pady=10)
+        marco.pack(fill="both", expand=True)
+        cabecera = tk.Frame(marco, bg=TARJETA)
+        cabecera.pack(fill="x")
+        ttk.Button(
+            cabecera, text="◀", width=4,
+            command=lambda: self._mover_calendario(-1),
+        ).pack(side="left", padx=8, pady=8)
+        self.etiqueta_cal = tk.Label(
+            cabecera, text="", bg=TARJETA, fg=TEXTO,
+            font=(FUENTE, 12, "bold"),
+        )
+        self.etiqueta_cal.pack(side="left", padx=10)
+        ttk.Button(
+            cabecera, text="▶", width=4,
+            command=lambda: self._mover_calendario(1),
+        ).pack(side="left")
+        ttk.Button(
+            cabecera, text="Today", command=self._hoy_calendario
+        ).pack(side="left", padx=(10, 0))
+        self.etiqueta_cal_ayuda = tk.Label(
+            cabecera, text="", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 8), justify="right", anchor="e",
+        )
+        self.etiqueta_cal_ayuda.pack(side="right", padx=10)
+        dias_semana = tk.Frame(marco, bg=FONDO)
+        dias_semana.pack(fill="x", pady=(6, 2))
+        for indice, nombre in enumerate(
+            ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        ):
+            tk.Label(
+                dias_semana, text=nombre, bg=FONDO, fg=TEXTO_SUAVE,
+                font=(FUENTE, 8, "bold"), width=12,
+            ).grid(row=0, column=indice, sticky="ew")
+            dias_semana.columnconfigure(indice, weight=1, uniform="dia")
+        self.rejilla_cal = tk.Frame(marco, bg=FONDO)
+        self.rejilla_cal.pack(fill="both", expand=True)
+        for indice in range(7):
+            self.rejilla_cal.columnconfigure(indice, weight=1, uniform="dia")
+        for fila in range(6):
+            self.rejilla_cal.rowconfigure(fila, weight=1, uniform="semana")
+        fila_botones = tk.Frame(marco, bg=FONDO)
+        fila_botones.pack(fill="x", pady=(8, 0))
+        tk.Label(
+            fila_botones,
+            text=(
+                "Drag photos from the list onto a day, or click a day and "
+                "press «Pin selected photos»."
+            ),
+            bg=FONDO, fg=TEXTO_SUAVE, font=(FUENTE, 8),
+        ).pack(side="left")
+        ttk.Button(
+            fila_botones, text="Close", command=self._cerrar_calendario
+        ).pack(side="right")
+        ttk.Button(
+            fila_botones, text="Clear day", command=self._quitar_dia_calendario
+        ).pack(side="right", padx=(0, 6))
+        ttk.Button(
+            fila_botones, text="Pin selected photos",
+            command=self._asignar_dia_calendario,
+        ).pack(side="right", padx=(0, 6))
+        self._pintar_calendario()
+        ventana.protocol("WM_DELETE_WINDOW", self._cerrar_calendario)
+
+    def _cerrar_calendario(self):
+        ventana = self._ventana_calendario
+        self._ventana_calendario = None
+        self._celdas_calendario = {}
+        if ventana is not None:
+            try:
+                ventana.destroy()
+            except tk.TclError:
+                pass
+
+    def _mover_calendario(self, meses):
+        if self._cal_actual is None:
+            return
+        total = self._cal_actual.year * 12 + (self._cal_actual.month - 1) + meses
+        self._cal_actual = datetime(total // 12, total % 12 + 1, 1)
+        self._pintar_calendario()
+
+    def _hoy_calendario(self):
+        ahora = _ahora()
+        self._cal_actual = datetime(ahora.year, ahora.month, 1)
+        self._dia_cal_select = ahora.strftime("%Y-%m-%d")
+        self._pintar_calendario()
+
+    def _texto_dia_cal(self, dia, del_mes=True):
+        if not del_mes:
+            return ""
+        iso = dia.strftime("%Y-%m-%d")
+        lineas = []
+        if self.var_auto.get() and dia.weekday() in self._dias_auto():
+            destino = (
+                "Story" if self._destino_auto() == "historia" else "Feed"
+            )
+            for momento in self._momentos_auto(dia):
+                marca = ""
+                if self._slot_hecho(momento):
+                    marca = " ✓"
+                elif self._clave_slot(momento) in self._auto_saltados:
+                    marca = " –"
+                lineas.append(f"{momento.strftime('%H:%M')} {destino}{marca}")
+        carpeta = self.var_carpeta.get()
+        for ruta in fotos_calendario(self._calendario, iso, carpeta):
+            nombre = Path(ruta).name
+            if len(nombre) > 20:
+                nombre = nombre[:17] + "…"
+            lineas.append("Pin: " + nombre)
+        return "\n".join(lineas[:6])
+
+    def _pintar_calendario(self):
+        ventana = self._ventana_calendario
+        if ventana is None or self._cal_actual is None:
+            return
+        try:
+            if not ventana.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        import calendar as calendario_py
+        anio, mes = self._cal_actual.year, self._cal_actual.month
+        self.etiqueta_cal.configure(text=self._cal_actual.strftime("%B %Y"))
+        auto = "on" if self.var_auto.get() else "off"
+        self.etiqueta_cal_ayuda.configure(
+            text=(
+                f"Auto post: {auto} · "
+                f"{len(self._calendario)} day(s) with pinned photos"
+            )
+        )
+        for hijo in self.rejilla_cal.winfo_children():
+            hijo.destroy()
+        self._celdas_calendario = {}
+        hoy_iso = _ahora().strftime("%Y-%m-%d")
+        semanas = calendario_py.Calendar(firstweekday=0).monthdatescalendar(anio, mes)
+        for fila, semana in enumerate(semanas[:6]):
+            for columna, dia in enumerate(semana):
+                iso = dia.strftime("%Y-%m-%d")
+                del_mes = dia.month == mes
+                sel = iso == self._dia_cal_seleccionado()
+                fondo = "#16324d" if sel else (TARJETA if del_mes else "#070d18")
+                borde_celda = ACENTO if sel else (CIAN if iso == hoy_iso else BORDE)
+                celda = tk.Frame(
+                    self.rejilla_cal, bg=fondo, highlightthickness=1,
+                    highlightbackground=borde_celda, bd=0,
+                )
+                celda.grid(row=fila, column=columna, sticky="nsew", padx=2, pady=2)
+                celda.fecha_cal = iso
+                etiqueta_dia = tk.Label(
+                    celda, text=str(dia.day), bg=fondo,
+                    fg=TEXTO if del_mes else "#47617a",
+                    font=(FUENTE, 8, "bold"), anchor="w",
+                )
+                etiqueta_dia.pack(fill="x", padx=4, pady=(2, 0))
+                etiqueta_texto = tk.Label(
+                    celda, text=self._texto_dia_cal(dia, del_mes), bg=fondo,
+                    fg=TEXTO_SUAVE, font=(FUENTE, 7), anchor="nw",
+                    justify="left", wraplength=100,
+                )
+                etiqueta_texto.pack(fill="both", expand=True, padx=4, pady=(0, 2))
+                for widget in (celda, etiqueta_dia, etiqueta_texto):
+                    widget.bind(
+                        "<Button-1>",
+                        lambda _e, f=iso: self._elegir_dia_cal(f),
+                    )
+                self._celdas_calendario[iso] = celda
+
+    def _dia_cal_seleccionado(self):
+        return getattr(self, "_dia_cal_select", "")
+
+    def _elegir_dia_cal(self, fecha):
+        self._dia_cal_select = fecha
+        self._pintar_calendario()
+
+    def _asignar_fotos_a_dia(self, fecha, rutas):
+        """Fija fotos en un día del calendario y lo guarda."""
+        carpeta = self.var_carpeta.get() or None
+        nuevo, anadidas = asignar_calendario(
+            self._calendario, fecha, rutas, carpeta
+        )
+        if not anadidas:
+            return 0
+        self._calendario = nuevo
+        guardar_calendario(CALENDARIO_FILE, self._calendario)
+        self._pintar_calendario()
+        self.escribir(
+            f"Calendar: {anadidas} photo(s) pinned on {fecha}. The auto "
+            "post uses them first that day."
+        )
+        return anadidas
+
+    def _asignar_dia_calendario(self):
+        if not self._dia_cal_seleccionado():
+            messagebox.showinfo(
+                "Calendar", "Click a day first.", parent=self._ventana_calendario
+            )
+            return
+        rutas = [self.fotos[i] for i in self._indices_lista()]
+        if not rutas:
+            messagebox.showinfo(
+                "Calendar",
+                "Select one or more photos in the list first.",
+                parent=self._ventana_calendario,
+            )
+            return
+        if not self._asignar_fotos_a_dia(self._dia_cal_seleccionado(), rutas):
+            self.escribir("Calendar: those photos are already on that day.")
+
+    def _quitar_dia_calendario(self):
+        fecha = self._dia_cal_seleccionado()
+        if not fecha:
+            return
+        if fecha not in self._calendario:
+            return
+        self._calendario = quitar_calendario(self._calendario, fecha)
+        guardar_calendario(CALENDARIO_FILE, self._calendario)
+        self._pintar_calendario()
+        self.escribir(f"Calendar: photos of {fecha} removed.")
+
+    def _empezar_arrastre_cal(self, _evento=None):
+        self._arrastre_cal = False
+        if self._ventana_calendario is None:
+            return
+        try:
+            if self._ventana_calendario.winfo_exists():
+                self._arrastre_cal = True
+        except tk.TclError:
+            pass
+
+    def _soltar_en_calendario(self, evento):
+        """Suelta fotos de la lista sobre un día del calendario."""
+        if not getattr(self, "_arrastre_cal", False):
+            return
+        self._arrastre_cal = False
+        ventana = self._ventana_calendario
+        if ventana is None:
+            return
+        try:
+            if not ventana.winfo_exists():
+                return
+            widget = self.raiz.winfo_containing(evento.x_root, evento.y_root)
+        except (tk.TclError, KeyError):
+            return
+        fecha = ""
+        while widget is not None:
+            fecha = getattr(widget, "fecha_cal", "")
+            if fecha:
+                break
+            widget = getattr(widget, "master", None)
+        if not fecha:
+            return
+        rutas = [self.fotos[i] for i in self._indices_lista()]
+        if not rutas:
+            return
+        self._dia_cal_select = fecha
+        if not self._asignar_fotos_a_dia(fecha, rutas):
+            self._pintar_calendario()
 
     def _posicion(self):
         return POSICIONES.get(self.var_posicion.get(), "abajo_derecha")
@@ -6482,6 +8092,7 @@ class App:
         except (TypeError, ValueError):
             pass
         motor["guardar"](ajustes)
+        ajustes.style_samples = self._texto_voz()
         return motor, ajustes
 
     def _cambiar_texto_ia(self):
@@ -6644,6 +8255,7 @@ class App:
         ]
         if not pendientes or motor_caption() is None:
             return
+        self._voz_cache = self._texto_voz()
         for ruta in pendientes:
             self._auto_ia_pendientes.add(ruta)
             self._auto_ia_cola.put(ruta)
@@ -6683,7 +8295,9 @@ class App:
                 continue
             self.cola.put(("avance", f"AI text: {Path(ruta).name}"))
             try:
-                servicio.update_settings(motor["cargar"]())
+                ajustes_voz = motor["cargar"]()
+                ajustes_voz.style_samples = getattr(self, "_voz_cache", "")
+                servicio.update_settings(ajustes_voz)
                 generado = servicio.generate(ruta, save=True)
                 texto = (
                     generado.captions[0].strip() if generado.captions else ""
@@ -7666,6 +9280,8 @@ class App:
         """Anota un fallo: marca en la ventana y avisa en Windows."""
         rutas = [ruta for ruta in (dato.get("rutas") or []) if ruta]
         motivo = str(dato.get("motivo") or "It did not post.")
+        if rutas:
+            self._anotar_reporte(False, rutas, motivo=motivo)
         repetido = False
         if dato.get("auto"):
             ruta = rutas[0] if rutas else ""
@@ -7760,6 +9376,8 @@ class App:
         """Saca las fotos publicadas de la lista y anota su código."""
         fecha = time.strftime("%Y-%m-%d %H:%M:%S")
         codigo = str(codigo or "").strip() or "-"
+        if rutas:
+            self._anotar_reporte(True, list(rutas), codigo)
         lineas = []
         dia_auto = False
         for ruta in rutas:
@@ -7944,10 +9562,14 @@ class App:
         fondo = self.var_fondo.get()
         if fondo not in FONDOS_FOTO:
             fondo = FONDOS_FOTO[0]
+        tipo = marco_efectivo(
+            self.var_marco_tipo.get(), self.var_polaroid.get()
+        )
         return {
             "borde_color": self._color_borde(),
             "borde_grosor": self._grosor_marco(),
-            "polaroid": bool(self.var_polaroid.get()),
+            "polaroid": tipo == "Polaroid",
+            "marco_tipo": tipo,
             "fondo": fondo,
         }
 
@@ -10231,6 +11853,9 @@ class App:
             "borde_blanco": self.var_borde.get(),
             "borde_color": self._color_borde(),
             "borde_grosor": self._grosor_marco(),
+            "marco_tipo": marco_efectivo(
+                self.var_marco_tipo.get(), self.var_polaroid.get()
+            ),
             "polaroid": self.var_polaroid.get(),
             "fondo": self.var_fondo.get(),
             "firma_activa": self.var_firma.get(),
@@ -10257,6 +11882,7 @@ class App:
         self.var_borde.set(datos["borde_blanco"])
         self.var_borde_grosor.set(float(datos["borde_grosor"]))
         self.var_polaroid.set(datos["polaroid"])
+        self.var_marco_tipo.set(datos["marco_tipo"])
         self.var_fondo.set(datos["fondo"])
         self.var_firma.set(datos["firma_activa"])
         self.entrada_firma.delete(0, "end")
@@ -10541,9 +12167,61 @@ class App:
         base = self._vista_base
         if base and base[0] == ruta and base[1] == sello:
             return base[2]
-        imagen = abrir_para_vista(ruta)
+        if es_video(ruta):
+            cuadro = fotograma(ruta)
+            if not cuadro:
+                raise OSError(
+                    "The video needs ffmpeg to show its preview and to post. "
+                    "Install ffmpeg or put ffmpeg.exe on the PATH."
+                )
+            imagen = abrir_para_vista(cuadro)
+        else:
+            imagen = abrir_para_vista(ruta)
         self._vista_base = (ruta, sello, imagen)
         return imagen
+
+    def _mostrar_video(self, ruta, alto_vista, indice, seleccion):
+        """Vista previa de un video: su primer cuadro con marco y firma."""
+        datos_v = datos_video(ruta)
+        try:
+            original = self._foto_para_vista(ruta)
+            parametros = self._parametros_borde()
+            imagen = ajustar_imagen(
+                original, self.var_borde.get(), **parametros
+            )
+            imagen.thumbnail(
+                (self._px(VISTA_ANCHO), max(40, alto_vista - 2)),
+                Image.Resampling.LANCZOS,
+            )
+            if self.var_firma.get():
+                imagen = dibujar_firma(
+                    imagen, self.entrada_firma.get(), self._posicion(),
+                    self._estilo_firma(),
+                )
+            self._vista_tam = imagen.size
+            self._foto_vista = ImageTk.PhotoImage(imagen)
+            self.lienzo_vista.configure(
+                image=self._foto_vista, text="", cursor=""
+            )
+            self.caja_vista.configure(height=alto_vista)
+            largo = float(datos_v.get("duracion") or 0.0)
+            minutos, segundos = divmod(int(round(largo)), 60)
+            texto = (
+                f"Video {indice + 1} of {len(self.fotos)}  ·  "
+                f"{Path(ruta).name}"
+            )
+            if largo:
+                texto += f"  ·  {minutos}:{segundos:02d}"
+            texto += "  ·  goes out as a Reel or Story · frame preview"
+            self.etiqueta_vista.configure(text=texto)
+            self._pintar_histogramas(None)
+        except (OSError, UnidentifiedImageError, ValueError) as error:
+            self.lienzo_vista.configure(
+                image="", text="Could not open the video"
+            )
+            self.etiqueta_vista.configure(text="Could not open the video")
+            self.escribir(f"Could not show {Path(ruta).name}: {error}")
+            self._pintar_histogramas(None)
 
     def _foto_para_vista_pequena(self, ruta):
         """Abre la foto al tamaño de la caja de la vista previa.
@@ -10608,6 +12286,9 @@ class App:
         self._actualizar_botones_historial()
         mirando_antes = self._mirando_antes and self._tiene_look(datos)
         parametros = self._parametros_foto(ruta)
+        if es_video(ruta):
+            self._mostrar_video(ruta, alto_vista, indice, seleccion)
+            return
         if mirando_antes:
             parametros = parametros_sin_edicion(parametros)
         try:
@@ -11051,6 +12732,10 @@ class App:
             return
         if not usuario and SESSION_FILE.exists():
             usuario = ""
+        if (usuario and clave and self.cuenta_activa
+                and usuario != self.cuenta_activa):
+            # Otra cuenta: guarda la actual antes de tocar sus archivos.
+            self._guardar_cuenta_actual()
 
         self._poner_ocupado(True, "Connecting to Instagram...")
         self._en_hilo(lambda: self._tarea_conectar(usuario, clave, codigo))
@@ -11093,6 +12778,9 @@ class App:
             else:
                 PASSWORD_FILE.unlink(missing_ok=True)
 
+        if usuario and usuario != self.cuenta_activa:
+            # Cuenta nueva o ya guardada: sus fotos, textos y cola mandan.
+            self._materializar_cuenta(usuario, conservar_sesion=True)
         self.cliente = cliente
         self.cuenta = getattr(cliente, "username", "") or nombre
         self._avisar("conectado", self.cuenta)
@@ -11281,7 +12969,7 @@ class App:
         if not self.fotos:
             messagebox.showinfo("No photos", "Add at least one photo.")
             return
-        if self.var_hashtags.get():
+        if self.var_hashtags.get() and not self.var_hashtags_comentario.get():
             self._agregar_hashtags()
         if self.var_camara.get():
             self._agregar_camara()
@@ -11483,6 +13171,16 @@ class App:
                 pausa, auto=False):
         """Manda el post, después de la revisión."""
         self.detener.clear()
+        self._destino_tanda = destino
+        self._comentario_tanda = self._comentario_post()
+        self._video_corte = self._leer_corte_video()
+        self._video_marco = {
+            "tipo": marco_efectivo(
+                self.var_marco_tipo.get(), self.var_polaroid.get()
+            ),
+            "grosor": self._grosor_marco(),
+            "color": self._color_borde(),
+        }
         if not auto:
             self._limpiar_fallidas()
         self._guardar_ajustes()
@@ -11554,6 +13252,20 @@ class App:
             if not borde:
                 self._avisar("log", "White border off: photos are cropped at the center.")
 
+            videos = [r for r in fotos if es_video(r)]
+            if videos and destino in ("feed", "separadas"):
+                hechas_v, total_v, fallidas_v = self._publicar_videos(
+                    videos, texto, borde, firma, posicion, pausa, carpeta, estilo
+                )
+                fotos = [r for r in fotos if not es_video(r)]
+                if not fotos:
+                    resumen = f"{hechas_v} of {total_v} reel(s) posted."
+                    if fallidas_v:
+                        resumen += f" {fallidas_v} failed."
+                    self._avisar("publicado", "")
+                    self._avisar("resumen", resumen)
+                    return
+
             dias = self._pausa_es_dias(pausa)
             largo = (
                 (destino == "separadas" and len(fotos) > 1)
@@ -11594,8 +13306,13 @@ class App:
 
             if not self._esperar_tope():
                 raise Detenido()
+            if destino == "historia" and es_video(fotos[0]):
+                self._publicar_historia_video(
+                    fotos[0], texto, borde, firma, posicion, estilo, carpeta
+                )
+                return
             listas = []
-            for ruta in fotos:
+            for ruta in (fotos[:1] if destino == "historia" else fotos):
                 self._avisar("log", f"Preparing {Path(ruta).name}...")
                 listas.append(
                     preparar_foto(
@@ -11626,6 +13343,8 @@ class App:
                 self._avisar("publicadas", (fotos, enlace))
                 self._avisar("posthecho", (codigo, pk, 1))
                 self._avisar("log", f"Photo posted. Code: {enlace}")
+                self._comentar_post(resultado)
+                self._guardar_ejemplo_voz(texto)
             else:
                 self._avisar("log", f"Posting {len(listas)} photos to the profile...")
                 resultado = self._intentar(
@@ -11638,6 +13357,8 @@ class App:
                 self._avisar("publicadas", (fotos, enlace))
                 self._avisar("posthecho", (codigo, pk, len(fotos)))
                 self._avisar("log", f"Carousel posted. Code: {enlace}")
+                self._comentar_post(resultado)
+                self._guardar_ejemplo_voz(texto)
 
             self._avisar("publicado", str(enlace))
         finally:
@@ -11700,6 +13421,9 @@ class App:
                 )
                 self._avisar("publicada", (ruta, codigo or pk))
                 self._avisar("posthecho", (codigo, pk, 1))
+                if not historias:
+                    self._comentar_post(resultado)
+                    self._guardar_ejemplo_voz(texto_foto)
                 archivo.unlink(missing_ok=True)
             except Detenido:
                 self._avisar("log", "Batch stopped by you.")
@@ -11798,6 +13522,8 @@ class App:
                 )
                 self._avisar("publicadas", (grupo, codigo or pk))
                 self._avisar("posthecho", (codigo, pk, len(grupo)))
+                self._comentar_post(resultado)
+                self._guardar_ejemplo_voz(texto)
                 for archivo in archivos:
                     archivo.unlink(missing_ok=True)
             except Detenido:
@@ -12377,8 +14103,10 @@ class App:
             self._reconexion_pendiente = False
             self.etiqueta_cuenta.configure(text=f"@{dato}", fg=EXITO, bg="#0f2a22")
             self._plegar_cuenta(dato)
+            self._registrar_cuenta(str(dato))
             self.escribir(f"Session ready: @{dato}")
             self.estado("Connected. Choose your photos and publish.", "#2a7")
+            self._refrescar_estado()
         elif tipo == "avance":
             self.estado(dato, "#555")
         elif tipo == "estado":
@@ -12466,9 +14194,11 @@ class App:
         elif tipo == "publicada":
             ruta, codigo = dato
             self._marcar_publicadas([ruta], codigo)
+            self._actualizar_etiqueta_voz()
         elif tipo == "publicadas":
             rutas, codigo = dato
             self._marcar_publicadas(list(rutas), codigo)
+            self._actualizar_etiqueta_voz()
         elif tipo == "publicado":
             self.estado("Post finished.", "#2a7")
             if dato:

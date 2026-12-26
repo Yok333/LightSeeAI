@@ -35,6 +35,21 @@ FUENTES_DISPONIBLES = {
     "Impact": ("impact.ttf",),
     "Consolas": ("consola.ttf", "consolab.ttf"),
     "Cursive": ("segoesc.ttf", "georgiai.ttf", "ariali.ttf"),
+    "Verdana": ("verdana.ttf", "verdanab.ttf"),
+    "Tahoma": ("tahoma.ttf", "tahomabd.ttf"),
+    "Trebuchet MS": ("trebuc.ttf", "trebucbd.ttf"),
+    "Courier New": ("cour.ttf", "courbd.ttf"),
+    "Cambria": ("cambria.ttc", "cambriab.ttf"),
+    "Constantia": ("constan.ttf", "constanb.ttf"),
+    "Candara": ("candara.ttf", "candarab.ttf"),
+    "Palatino Linotype": ("pala.ttf", "palab.ttf"),
+    "Bahnschrift": ("bahnschrift.ttf",),
+    "Ink Free": ("Inkfree.ttf",),
+    "Segoe Print": ("segoepr.ttf", "segoeprb.ttf"),
+    "Segoe Script": ("segoesc.ttf", "segoescb.ttf"),
+    "Lucida Console": ("lucon.ttf",),
+    "Franklin Gothic": ("framd.ttf",),
+    "Gabriola": ("Gabriola.ttf",),
 }
 
 TAMANOS_FIRMA = {"Small": 0.7, "Normal": 1.0, "Large": 1.5}

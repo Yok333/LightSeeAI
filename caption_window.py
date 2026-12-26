@@ -77,6 +77,7 @@ def abrir_ventana(app):
         return
 
     ajustes = motor["cargar"]()
+    ajustes.style_samples = app._texto_voz()
     servicio = motor["servicio"].CaptionService(ajustes, motor["HistoryStore"]())
 
     ventana, marco = app._ventana_secundaria("LightSeeAI captions")
@@ -267,6 +268,8 @@ def abrir_ventana(app):
         motor["guardar"](texto_ajustes)
         if hasattr(app, "_poner_controles_ia"):
             app._poner_controles_ia(texto_ajustes)
+        if hasattr(app, "_texto_voz"):
+            texto_ajustes.style_samples = app._texto_voz()
         servicio.update_settings(texto_ajustes)
         boton_escribir.configure(state="disabled")
         etiqueta_nota.configure(

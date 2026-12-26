@@ -55,7 +55,7 @@ CLAVES_EDICION = {
 CLAVES_MARCO = {
     "borde_blanco", "borde_color", "borde_grosor", "polaroid", "fondo",
     "firma_activa", "firma", "posicion", "firma_tamano", "firma_letra",
-    "firma_opacidad", "firma_logo_activo", "firma_logo",
+    "firma_opacidad", "firma_logo_activo", "firma_logo", "marco_tipo",
 }
 
 _foto_base = None
@@ -1438,7 +1438,8 @@ class BaseConApp(unittest.TestCase):
         "SESSION_FILE", "DEVICE_FILE", "USER_FILE", "PASSWORD_FILE",
         "AJUSTES_FILE", "POSTED_FILE", "POSTS_FILE", "HUELLAS_FILE",
         "BORRADOR_FILE", "ESTILOS_FILE", "TEXTOS_FILE", "ACTIVIDAD_FILE",
-        "ENTRADA_FILE", "ERROR_LOG_FILE",
+        "ENTRADA_FILE", "ERROR_LOG_FILE", "CUENTAS_FILE", "CUENTAS_DIR",
+        "CALENDARIO_FILE", "HISTORIAL_POSTS_FILE", "VOZ_FILE", "COLLAGES_DIR",
     )
 
     @classmethod
@@ -1508,6 +1509,10 @@ class BaseConApp(unittest.TestCase):
         for ventana in self._ventanas():
             ventana.destroy()
         app._ventana_asistente = None
+        for atributo in ("_ventana_calendario", "_ventana_informe",
+                         "_ventana_collage", "_ventana_cuadricula",
+                         "_ventana_voz"):
+            setattr(app, atributo, None)
         if getattr(app, "ocupado", False):
             app._poner_ocupado(False)
         if app.lista.get_children():
@@ -2843,6 +2848,9 @@ class FalsoClienteInstagram:
         self.subidas = []
         self.historias = []
         self.carruseles = []
+        self.comentarios = []
+        self.reels = []
+        self.videos_historia = []
         self.revisar_sesion = 0
 
     def _revisar(self):
@@ -2865,6 +2873,21 @@ class FalsoClienteInstagram:
         self.carruseles.append(([str(r) for r in rutas], texto))
         self._revisar()
         return SimpleNamespace(code="CARRUSEL", pk="999")
+
+    def media_comment(self, media_id, texto):
+        self.comentarios.append((str(media_id), texto))
+        self._revisar()
+        return SimpleNamespace(pk="comentario")
+
+    def clip_upload(self, ruta, texto):
+        self.reels.append((str(ruta), texto))
+        self._revisar()
+        return SimpleNamespace(code="REEL", pk="777")
+
+    def video_upload_to_story(self, ruta, texto=""):
+        self.videos_historia.append((str(ruta), texto))
+        self._revisar()
+        return SimpleNamespace(code="", pk="888")
 
     def get_timeline_feed(self):
         self.revisar_sesion += 1
@@ -2968,6 +2991,20 @@ class BaseConFalsos(BaseConApp):
         app.var_camara.set(False)
         app.var_gps.set(False)
         app.var_texto_ia.set(False)
+        app.var_marco_tipo.set("Classic")
+        app.var_primer_comentario.set("")
+        app.var_hashtags_comentario.set(False)
+        app.var_voz_ia.set(True)
+        app.var_video_inicio.set("0")
+        app.var_video_fin.set("0")
+        app.var_cuenta_sel.set("")
+        app.cuentas = []
+        app.cuenta_activa = ""
+        app._calendario = {}
+        app._destino_tanda = ""
+        app._comentario_tanda = ""
+        app._voz_cache = ""
+        app._arrastre_cal = False
         app.var_subcarpetas.set(False)
         app.var_reintentar.set(False)
         app.var_borde.set(True)
@@ -2980,8 +3017,11 @@ class BaseConFalsos(BaseConApp):
         app.entrada_firma.delete(0, "end")
         app.texto.delete("1.0", "end")
         for ruta in (pi.POSTED_FILE, pi.HUELLAS_FILE, pi.POSTS_FILE,
-                     pi.SESSION_FILE, pi.BORRADOR_FILE, pi.ERROR_LOG_FILE):
+                     pi.SESSION_FILE, pi.BORRADOR_FILE, pi.ERROR_LOG_FILE,
+                     pi.CUENTAS_FILE, pi.CALENDARIO_FILE,
+                     pi.HISTORIAL_POSTS_FILE, pi.VOZ_FILE):
             ruta.unlink(missing_ok=True)
+        shutil.rmtree(pi.CUENTAS_DIR, ignore_errors=True)
         self.avisos = []
         self.finales = []
         self.dialogos = []
@@ -5061,7 +5101,9 @@ class _RutasMigrantes:
         "DATA_DIR", "BACKUPS_DIR", "SESSION_FILE", "DEVICE_FILE", "USER_FILE",
         "PASSWORD_FILE", "AJUSTES_FILE", "POSTED_FILE", "POSTS_FILE",
         "HUELLAS_FILE", "BORRADOR_FILE", "ESTILOS_FILE", "TEXTOS_FILE",
-        "ACTIVIDAD_FILE", "ERROR_LOG_FILE", "ENTRADA_FILE",
+        "ACTIVIDAD_FILE", "ERROR_LOG_FILE", "ENTRADA_FILE", "CUENTAS_FILE",
+        "CUENTAS_DIR", "CALENDARIO_FILE", "HISTORIAL_POSTS_FILE", "VOZ_FILE",
+        "COLLAGES_DIR",
     )
 
     def __init__(self, resultado):
@@ -6977,6 +7019,355 @@ class PruebaInterfaz(BaseConApp):
         app._poner_texto("")
         self._cancelar_timers()
         self.assertEqual(str(app.boton_publicar.cget("state")), "disabled")
+
+
+class PruebaExtrasLibres(unittest.TestCase):
+    """Extras gratis: collage, informe, voz, calendario, cuentas y marcos."""
+
+    def setUp(self):
+        self._tmp = Path(tempfile.mkdtemp(prefix="lightsee_extras_"))
+        self.addCleanup(shutil.rmtree, self._tmp, ignore_errors=True)
+
+    def _foto(self, nombre, color=(120, 60, 30), tamano=(400, 300)):
+        ruta = self._tmp / nombre
+        Image.new("RGB", tamano, color).save(ruta, "JPEG", quality=95)
+        return ruta
+
+    def test_collage_de_dos_y_tres_fotos(self):
+        import extras
+        a = self._foto("a.jpg", (200, 30, 30))
+        b = self._foto("b.jpg", (30, 200, 30))
+        c = self._foto("c.jpg", (30, 30, 200))
+        salida = extras.crear_collage([a, b], self._tmp / "dos.jpg", columnas=2, margen=20)
+        with Image.open(salida) as imagen:
+            self.assertEqual(imagen.size[0], 1080)
+            self.assertLess(imagen.size[1], 1080)
+        salida = extras.crear_collage([a, b, c], self._tmp / "tres.jpg", columnas=2, margen=0)
+        with Image.open(salida) as imagen:
+            self.assertEqual(imagen.size, (1080, 1080))
+        with self.assertRaises(ValueError):
+            extras.crear_collage([a], self._tmp / "uno.jpg")
+
+    def test_informe_apunta_y_resume(self):
+        import extras
+        archivo = self._tmp / "historial.jsonl"
+        self.assertTrue(extras.anotar_post(archivo, {"fecha": "2026-12-24 10:00:00", "ok": True, "fotos": ["a.jpg"], "destino": "Photo", "codigo": "X"}))
+        self.assertTrue(extras.anotar_post(archivo, {"fecha": "2026-12-24 11:00:00", "ok": False, "fotos": ["b.jpg"], "destino": "Photo", "motivo": "No internet"}))
+        posts = extras.leer_posts(archivo)
+        self.assertEqual(len(posts), 2)
+        resumen = extras.resumen_posts(posts)
+        self.assertEqual((resumen["ok"], resumen["fallidas"], resumen["total"]), (1, 1, 2))
+        self.assertIn("2026-12-24", resumen["ultima"])
+
+    def test_voz_guarda_textos_sin_hashtags(self):
+        import extras
+        archivo = self._tmp / "voz.txt"
+        extras.guardar_voz(archivo, "La luz entra por la ventana.\n\n#photo #light", 30)
+        extras.guardar_voz(archivo, "La luz entra por la ventana.", 30)
+        extras.guardar_voz(archivo, "Otra tarde en el puerto.", 30)
+        self.assertEqual(extras.leer_voz(archivo), ["La luz entra por la ventana.", "Otra tarde en el puerto."])
+        extras.guardar_voz(archivo, "   ", 30)
+        self.assertEqual(len(extras.leer_voz(archivo, limite=0)), 2)
+
+    def test_calendario_y_cuentas_en_archivos(self):
+        import extras
+        datos, cuantas = extras.asignar_calendario({}, "2026-12-28", ["C:/fotos/a.jpg", "C:/fotos/b.jpg"])
+        self.assertEqual(cuantas, 2)
+        _, repetidas = extras.asignar_calendario(datos, "2026-12-28", ["C:/fotos/a.jpg"])
+        self.assertEqual(repetidas, 0)
+        self.assertEqual(extras.fotos_calendario(datos, "2026-12-28"), [str(Path("C:/fotos/a.jpg")), str(Path("C:/fotos/b.jpg"))])
+        self.assertEqual(extras.fotos_calendario(extras.quitar_calendario(datos, "2026-12-28"), "2026-12-28"), [])
+        archivo = self._tmp / "cuentas.json"
+        self.assertTrue(extras.guardar_cuentas(archivo, {"activa": "ana", "cuentas": ["ana", "bea", "ana"]}))
+        self.assertEqual(extras.leer_cuentas(archivo), {"activa": "ana", "cuentas": ["ana", "bea"]})
+        self.assertEqual(extras.nombre_carpeta_cuenta("a/b c"), "a_b_c")
+
+    def test_marcos_nuevos_cambian_la_foto(self):
+        imagen = Image.new("RGB", (200, 150), (90, 140, 190))
+        base = pi.ajustar_imagen(imagen, True, borde_color="#ffffff", borde_grosor=0)
+        for tipo in pi.MARCOS_FOTO:
+            otra = pi.ajustar_imagen(imagen, True, borde_color="#ffffff", borde_grosor=0, marco_tipo=tipo)
+            if tipo != "Classic":
+                self.assertNotEqual(otra.tobytes(), base.tobytes(), tipo)
+        pelicula = pi.ajustar_imagen(imagen, True, borde_color="#ffffff", borde_grosor=0, marco_tipo="Film")
+        self.assertEqual(pelicula.getpixel((2, 2)), (13, 13, 15))
+        postal = pi.ajustar_imagen(imagen, True, borde_color="#ffffff", borde_grosor=0, marco_tipo="Postcard")
+        self.assertEqual(postal.getpixel((2, 2)), (244, 239, 230))
+        self.assertEqual(pi.marco_efectivo("Classic", True), "Polaroid")
+        self.assertEqual(pi.marco_efectivo("Film", True), "Film")
+        normal = pi.normalizar_marco({"polaroid": True})
+        self.assertEqual(normal["marco_tipo"], "Polaroid")
+        self.assertIs(normal["polaroid"], True)
+        self.assertEqual(pi.normalizar_marco({"marco_tipo": "Film"})["marco_tipo"], "Film")
+        self.assertEqual(pi.normalizar_marco({"marco_tipo": "raro"})["marco_tipo"], "Classic")
+
+    def test_fuentes_nuevas_de_firma(self):
+        for nombre in ("Verdana", "Cambria", "Ink Free", "Segoe Script", "Courier New"):
+            self.assertIn(nombre, pi.FUENTES_DISPONIBLES)
+            self.assertIsNotNone(pi.fuente_firma(20, nombre))
+
+    def test_voz_de_la_ia_en_prompt_demo_y_config(self):
+        from captionai.ai.demo import _con_voz
+        from captionai.ai.local import build_local_captions_messages
+        from captionai.ai.prompts import build_prompt
+        from captionai.config import Settings, load_settings, normalize, save_settings
+        from captionai.image_meta import analyze_photo
+        ruta = self._foto("voz.jpg")
+        info = analyze_photo(str(ruta))
+        ajustes = normalize(Settings(language="es", style_samples="La luz entra por la ventana.\nOtra tarde en el puerto."))
+        prompt = build_prompt(info, ajustes)
+        self.assertIn("Mi voz", prompt)
+        self.assertIn("La luz entra por la ventana.", prompt)
+        mensajes = build_local_captions_messages(ajustes, "data:image/jpeg;base64,AA==", 1)
+        self.assertIn("Mi voz", mensajes[1]["content"][0]["text"])
+        sin_voz = build_prompt(info, normalize(Settings(language="es")))
+        self.assertNotIn("Mi voz", sin_voz)
+        largos = "La luz entra por la ventana.\nOtra tarde en el puerto."
+        cortas = _con_voz(["Una frase bastante larga que no tiene nada que ver con mis textos anteriores de siempre."], largos)
+        self.assertLess(len(cortas[0].split()), 10)
+        con_emoji = _con_voz(["Un texto cualquiera de la foto."], "Corta 😊\nOtra corta 😊")
+        self.assertTrue(con_emoji[0].endswith("😊"))
+        archivo = self._tmp / "config.json"
+        save_settings(ajustes, archivo)
+        guardado = archivo.read_text(encoding="utf-8")
+        self.assertNotIn("style_samples", guardado)
+        self.assertEqual(load_settings(archivo).style_samples, "")
+
+    def test_video_con_ffmpeg(self):
+        import reels
+        if not reels.disponible():
+            self.skipTest("ffmpeg no esta instalado")
+        video = self._tmp / "corto.mp4"
+        reels._correr([
+            reels.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc=size=640x360:rate=24:duration=2",
+            "-pix_fmt", "yuv420p", str(video),
+        ])
+        self.assertTrue(video.exists())
+        self.assertTrue(reels.es_video(video))
+        self.assertFalse(reels.es_video("foto.jpg"))
+        datos = reels.datos_video(video)
+        self.assertAlmostEqual(datos["duracion"], 2.0, delta=0.4)
+        self.assertIsNotNone(reels.fotograma(video))
+        reel = reels.preparar_video(video, self._tmp / "reel", fondo="#ffffff", desde=0, hasta=1)
+        self.assertTrue(reel.exists())
+        salida = reels.datos_video(reel)
+        self.assertEqual((salida["ancho"], salida["alto"]), (1080, 1920))
+        self.assertLessEqual(salida["duracion"], 1.4)
+        self.assertIsNotNone(pi.miniatura_foto(video))
+
+
+class PruebaExtrasApp(BaseConFalsos):
+    """Extras gratis en la ventana: marcos, comentario, informe, voz, video, calendario, cuentas y collage."""
+
+    def setUp(self):
+        super().setUp()
+        app = self.app
+        app.var_hashtags.set(False)
+        app.var_camara.set(False)
+        app.var_firma.set(False)
+        app.var_borde.set(True)
+
+    def test_controles_nuevos_en_la_ventana(self):
+        app = self.app
+        self.assertEqual(list(app.combo_marco_tipo.cget("values")), list(pi.MARCOS_FOTO))
+        app.var_marco_tipo.set("Film")
+        self.assertEqual(app._parametros_borde()["marco_tipo"], "Film")
+        self.assertEqual(app._marco_actual()["marco_tipo"], "Film")
+        self.assertIsNotNone(self.buscar(app.paginas["publicar"], ttk.Button, "Calendar…"))
+        self.assertIsNotNone(self.buscar(app.paginas["publicar"], ttk.Button, "Post report…"))
+        self.assertIsNotNone(self.buscar(app.paginas["fotos"], ttk.Button, "Collage…"))
+        self.assertIsNotNone(self.buscar(app.paginas["fotos"], ttk.Button, "Feed grid"))
+        self.assertIsNotNone(self.buscar(app.paginas["fotos"], ttk.Button, "My voice"))
+        self.assertIsNotNone(app.entrada_comentario)
+        self.assertIsNotNone(app.etiqueta_voz)
+
+    def test_primer_comentario_lleva_hashtags_y_se_anota(self):
+        app = self.app
+        foto = self.poner_foto("comentario.jpg")
+        self.usar_fotos(foto)
+        app.var_hashtags.set(True)
+        app.hashtags = ["#uno", "#dos"]
+        app.var_hashtags_comentario.set(True)
+        app.var_primer_comentario.set("Gracias por leer.")
+        self.publicar("Hola a todos desde el puerto")
+        self.assertEqual(len(self.cliente.subidas), 1)
+        subida = self.cliente.subidas[0][1]
+        self.assertEqual(subida, "Hola a todos desde el puerto")
+        self.assertEqual(self.cliente.comentarios, [("123456", "Gracias por leer.\n#uno #dos")])
+        posts = pi.leer_posts(pi.HISTORIAL_POSTS_FILE)
+        self.assertEqual(len(posts), 1)
+        self.assertTrue(posts[0]["ok"])
+        self.assertEqual(posts[0]["destino"], "Photo")
+        self.assertEqual(posts[0]["fotos"], ["comentario.jpg"])
+        self.assertEqual(pi.leer_voz(pi.VOZ_FILE), ["Hola a todos desde el puerto"])
+        self.assertEqual(str(app.etiqueta_voz.cget("text")), "1 past text")
+        self.assertIn("First comment added", app.registro.get("1.0", "end"))
+
+    def test_informe_lista_exitos_y_fallos(self):
+        app = self.app
+        foto = self.poner_foto("ok.jpg")
+        self.usar_fotos(foto)
+        self.publicar("Texto publicado")
+        foto = self.poner_foto("mal.jpg")
+        self.usar_fotos(foto)
+        self.cliente.error = pi.requests.exceptions.ConnectionError("sin red")
+        self.publicar("Texto fallido")
+        self.cliente.error = None
+        posts = pi.leer_posts(pi.HISTORIAL_POSTS_FILE)
+        self.assertEqual(len(posts), 2)
+        self.assertTrue(posts[0]["ok"])
+        self.assertFalse(posts[1]["ok"])
+        self.assertEqual(posts[1]["fotos"], ["mal.jpg"])
+        self.assertTrue(posts[1]["motivo"])
+        app.abrir_informe_posts()
+        ventana = app._ventana_informe
+        self.assertIsNotNone(ventana)
+        self.assertEqual(str(ventana.title()), "Post report")
+        self.assertIn("Published: 1", str(app.etiqueta_informe.cget("text")))
+        self.assertIn("Failed: 1", str(app.etiqueta_informe.cget("text")))
+        self.assertEqual(len(app.tabla_informe.get_children()), 2)
+        self.assertIn("Retry failed", str(app.boton_informe_reintentar.cget("text")))
+        self.assertIsNotNone(self.buscar(ventana, ttk.Button, "Refresh"))
+        app._cerrar_informe_posts()
+        self.assertIsNone(app._ventana_informe)
+
+    def test_la_ia_usa_los_textos_publicados(self):
+        app = self.app
+        foto = self.poner_foto("voz.jpg")
+        self.usar_fotos(foto)
+        self.publicar("La luz de la tarde en el puerto.")
+        self.assertEqual(pi.leer_voz(pi.VOZ_FILE), ["La luz de la tarde en el puerto."])
+        leido = app._leer_ia()
+        self.assertIsNotNone(leido)
+        self.assertIn("La luz de la tarde en el puerto.", leido[1].style_samples)
+        self.assertIn("La luz de la tarde en el puerto.", app._texto_voz())
+        app.var_voz_ia.set(False)
+        self.assertEqual(app._texto_voz(), "")
+        self.assertEqual(app._leer_ia()[1].style_samples, "")
+        app.var_voz_ia.set(True)
+        app.abrir_voz()
+        self.assertIsNotNone(app._ventana_voz)
+        self.assertEqual(str(app._ventana_voz.title()), "My voice")
+        self.assertEqual(app.lista_voz.size(), 1)
+        self.buscar(app._ventana_voz, ttk.Button, "Close").invoke()
+        self.assertIsNone(app._ventana_voz)
+
+    def test_video_se_publica_como_reel(self):
+        app = self.app
+        video = self.poner_foto("clip.mp4")
+        self.usar_fotos(video)
+        self.assertIn(str(video), app.fotos)
+
+        def falso_preparar(ruta, carpeta, *_args, **_kwargs):
+            destino = Path(carpeta) / "reel_listo.mp4"
+            destino.write_bytes(b"reel")
+            return destino
+
+        with mock.patch.object(app, "_preparar_video_archivo", side_effect=falso_preparar):
+            self.publicar("Video de prueba", destino="separadas")
+        self.assertEqual(len(self.cliente.reels), 1)
+        self.assertEqual(self.cliente.reels[0][1], "Video de prueba")
+        self.assertEqual(self.cliente.subidas, [])
+        posts = pi.leer_posts(pi.HISTORIAL_POSTS_FILE)
+        self.assertEqual(len(posts), 1)
+        self.assertTrue(posts[0]["ok"])
+        self.assertEqual(posts[0]["destino"], "Reel")
+        self.assertEqual(posts[0]["fotos"], ["clip.mp4"])
+        self.assertNotIn(str(video), app.fotos)
+
+    def test_calendario_fija_fotos_y_el_auto_las_usa_primero(self):
+        app = self.app
+        carpeta = self.carpeta_nueva("auto_cal")
+        app.var_carpeta.set(str(carpeta))
+        app.var_auto.set(True)
+        for indice, clave in enumerate(pi.DIAS_AUTO):
+            app.var_auto_dias[clave].set(indice == self.reloj.weekday())
+        app.var_auto_hora.set("09:00")
+        app.var_auto_destino.set("Feed post")
+        self._cancelar_timers()
+        self.crear_foto(f"{carpeta.name}/normal.jpg")
+        apartado = self.carpeta_nueva("apartado")
+        fijada = self.crear_foto(f"{apartado.name}/fijada.jpg")
+        app.abrir_calendario()
+        self.assertIsNotNone(app._ventana_calendario)
+        self.assertEqual(str(app.etiqueta_cal.cget("text")), "December 2026")
+        self.assertIn("2026-12-24", app._celdas_calendario)
+        self.assertIn("09:00", app._texto_dia_cal(self.reloj.date()))
+        app._elegir_dia_cal("2026-12-24")
+        self.assertEqual(app._dia_cal_select, "2026-12-24")
+        self.assertEqual(app._asignar_fotos_a_dia("2026-12-24", [str(fijada)]), 1)
+        self.assertEqual(pi.leer_calendario(pi.CALENDARIO_FILE)["2026-12-24"], [str(fijada)])
+        self.assertIn("Pin: fijada.jpg", app._texto_dia_cal(self.reloj.date()))
+        self.assertEqual(app._proxima_foto_auto(str(carpeta)), str(fijada))
+        app._auto_intentar(ahora=self.reloj)
+        self.atender_cola()
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(Path(self.cliente.subidas[0][0]).name, "fijada.jpg")
+        self.assertIn(app._clave_ruta(str(fijada)), app.publicadas)
+        app._elegir_dia_cal("2026-12-24")
+        app._quitar_dia_calendario()
+        self.assertEqual(pi.leer_calendario(pi.CALENDARIO_FILE), {})
+        app._cerrar_calendario()
+        self.assertIsNone(app._ventana_calendario)
+
+    def test_cambiar_de_cuenta_guarda_y_carga_sus_datos(self):
+        app = self.app
+        pi.POSTED_FILE.write_text("2026-12-24 09:00:00\tCOD\tC:/x/ana.jpg\n", encoding="utf-8")
+        pi.SESSION_FILE.write_text('{"ana": true}', encoding="utf-8")
+        app.cuentas = ["ana", "bea"]
+        app.cuenta_activa = "ana"
+        app._guardar_cuenta_actual()
+        carpeta_ana = pi.CUENTAS_DIR / "ana"
+        self.assertTrue((carpeta_ana / "publicadas.txt").exists())
+        self.assertTrue((carpeta_ana / "sesion.json").exists())
+        self.assertTrue((carpeta_ana / "auto.json").exists())
+        carpeta_bea = pi.CUENTAS_DIR / "bea"
+        carpeta_bea.mkdir(parents=True, exist_ok=True)
+        (carpeta_bea / "publicadas.txt").write_text("2026-12-23 10:00:00\tCOD2\tC:/x/bea.jpg\n", encoding="utf-8")
+        with mock.patch.object(app, "conectar") as conectar:
+            app.cambiar_cuenta_a("bea")
+        conectar.assert_not_called()
+        self.assertEqual(app.cuenta_activa, "bea")
+        self.assertEqual(pi.leer_cuentas(pi.CUENTAS_FILE), {"activa": "bea", "cuentas": ["ana", "bea"]})
+        self.assertIn(app._clave_ruta("C:/x/bea.jpg"), app.publicadas)
+        self.assertNotIn(app._clave_ruta("C:/x/ana.jpg"), app.publicadas)
+        self.assertFalse(pi.SESSION_FILE.exists())
+        self.assertEqual(app.var_cuenta_sel.get(), "bea")
+        self.assertIn("@bea", app.registro.get("1.0", "end"))
+        with mock.patch.object(app, "conectar") as conectar:
+            app.cambiar_cuenta_a("ana")
+        conectar.assert_called_once()
+        self.assertEqual(app.cuenta_activa, "ana")
+        self.assertIn(app._clave_ruta("C:/x/ana.jpg"), app.publicadas)
+        self.assertTrue(pi.SESSION_FILE.exists())
+
+    def test_collage_y_cuadricula_del_feed(self):
+        app = self.app
+        a = self.poner_foto("col_a.jpg")
+        b = self.crear_foto("col_b.jpg")
+        c = self.crear_foto("col_c.jpg")
+        self.usar_fotos(a, b, c)
+        app.abrir_collage()
+        ventana = app._ventana_collage
+        self.assertIsNotNone(ventana)
+        self.assertEqual(str(ventana.title()), "Collage")
+        self.assertEqual(app.lista_collage.size(), 3)
+        boton = self.buscar(ventana, ttk.Button, "Make collage")
+        self.assertIsNotNone(boton)
+        boton.invoke()
+        self.assertIsNone(app._ventana_collage)
+        self.assertEqual(len(app.fotos), 4)
+        nueva = Path(app.fotos[-1])
+        self.assertEqual(nueva.parent, pi.COLLAGES_DIR)
+        self.assertTrue(nueva.exists())
+        with Image.open(nueva) as imagen:
+            self.assertEqual(imagen.size, (1080, 1080))
+        self._cancelar_timers()
+        app.abrir_cuadricula()
+        self.assertIsNotNone(app._ventana_cuadricula)
+        self.assertEqual(str(app._ventana_cuadricula.title()), "Feed grid")
+        self.assertEqual(len(app._ventana_cuadricula.fotos_ref), 4)
 
 
 if __name__ == "__main__":

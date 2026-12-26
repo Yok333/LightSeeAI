@@ -3,6 +3,38 @@
 What changed in each version of LightSeeAI. The app shows its version at the top
 of the window.
 
+## 2.9 — 2026-12-26
+
+- Ocho extras gratis, dentro de la app, sin pagos ni licencias:
+- Multi-cuenta: el paso 1 tiene "Accounts" con la lista de cuentas. Cada
+  cuenta guarda su sesión, sus fotos publicadas, sus textos, su borrador, su
+  voz, su calendario, su auto post y su cola. Cambiar de cuenta cambia todo
+  y pide la clave solo si esa cuenta no tiene sesión guardada.
+- Calendario de envíos: botón "Calendar…" en el paso 5. Muestra el mes con
+  los envíos del auto post y permite fijar fotos a un día con "Pin selected
+  photos" o arrastrándolas desde la lista. El auto post usa primero esas
+  fotos ese día.
+- Primer comentario y etiquetas: caja "First comment" y casilla "Hashtags in
+  the comment". El comentario se añade después de publicar; si falla, el
+  post ya quedó publicado y se avisa en "Activity".
+- Seis marcos: Classic, Polaroid, Film, Magazine, Postcard y Gallery en la
+  lista "Look". Veinte fuentes nuevas para la firma (Verdana, Cambria, Ink
+  Free, Segoe Script, Courier New y más).
+- Textos con tu voz: la app guarda tus textos publicados (sin etiquetas) y
+  la IA imita su largo y sus emojis. Casilla "Write like my past posts",
+  botón "My voice" para ver, quitar o borrar los ejemplos.
+- Informe simple: botón "Post report…" con el total de posts publicados y
+  fallidos, los últimos 7 días, la última publicación y una tabla con fecha,
+  foto, destino, resultado y detalle. "Retry failed" reintenta los fallidos.
+- Collage y rejilla del feed: "Collage…" une dos o más fotos en una imagen
+  de 1080 px y la añade a la lista; "Feed grid" muestra cómo queda el perfil
+  en tres columnas.
+- Reels y video corto: la app abre videos .mp4, .mov, .m4v y .webm. Muestra
+  el primer cuadro en la vista previa, los publica como Reel (o historia
+  con video) en tamaño 1080 × 1920 con marco y firma, y permite cortar el
+  inicio y el fin en segundos. Necesita ffmpeg instalado; si falta, avisa
+  con un mensaje claro.
+
 ## 2.8 — 2026-12-26
 
 - Interfaz por pasos: la columna izquierda muestra un paso a la vez (1 Account,

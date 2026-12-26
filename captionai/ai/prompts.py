@@ -60,9 +60,34 @@ FORMAT_EN = """Reply with ONLY a valid JSON object, with no text around it, in t
 }"""
 
 
+def _voz_es(settings: Settings) -> str:
+    """Style samples from the user's past posts, for the prompt."""
+    samples = (getattr(settings, "style_samples", "") or "").strip()
+    if not samples:
+        return ""
+    lineas = "\n".join(f"- {line}" for line in samples.splitlines()[:8])
+    return (
+        "\n\nMi voz: estos son textos que ya publiqué. Imita su tono, su "
+        "ritmo y su largo, sin copiarlos:\n" + lineas
+    )
+
+
+def _voz_en(settings: Settings) -> str:
+    samples = (getattr(settings, "style_samples", "") or "").strip()
+    if not samples:
+        return ""
+    lineas = "\n".join(f"- {line}" for line in samples.splitlines()[:8])
+    return (
+        "\n\nMy voice: these are captions I published before. Match their "
+        "tone, rhythm and length without copying them:\n" + lineas
+    )
+
+
 def build_prompt(info: PhotoInfo, settings: Settings) -> str:
     count = settings.caption_count
     tags = settings.hashtag_count
+    voz_es = _voz_es(settings)
+    voz_en = _voz_en(settings)
 
     if settings.language == "es":
         language = LANGUAGE_NAME_ES.get(settings.language, LANGUAGE_NAME_ES["es"])
@@ -98,7 +123,7 @@ def build_prompt(info: PhotoInfo, settings: Settings) -> str:
 
 Mira la fotografía y escribe:
 1. "note": 2 o 3 frases sobre la luz, la atmósfera y el estilo fotográfico. Sin describir objetos uno por uno.
-2. "captions": {count} textos distintos entre sí, de 1 o 2 frases, en {language}, con tono {settings.tone} ({tone}) Listos para publicar, sin hashtags dentro del texto y sin emojis al principio.
+2. "captions": {count} textos distintos entre sí, de 1 o 2 frases, en {language}, con tono {settings.tone} ({tone}) Listos para publicar, sin hashtags dentro del texto y sin emojis al principio.{voz_es}
 3. "hashtags": {tags} etiquetas en el mismo idioma, específicas de esta foto (luz, hora, color, género) mezcladas con algunas generales de fotografía. Sin repetir, sin espacios, sin tildes.
 
 Datos medidos de la imagen (úsalos solo si encajan con lo que ves):
@@ -139,7 +164,7 @@ Datos medidos de la imagen (úsalos solo si encajan con lo que ves):
 
 Look at the photograph and write:
 1. "note": 2 or 3 sentences about the light, atmosphere and photographic style. Do not describe objects one by one.
-2. "captions": {count} distinct captions, 1 or 2 sentences each, in {language}, with a {settings.tone} tone ({tone}) Ready to publish, with no hashtags inside the text and no emojis at the start.
+2. "captions": {count} distinct captions, 1 or 2 sentences each, in {language}, with a {settings.tone} tone ({tone}) Ready to publish, with no hashtags inside the text and no emojis at the start.{voz_en}
 3. "hashtags": {tags} tags in the same language, specific to this photo (light, time, colour, genre) mixed with some general photography tags. No repeats, no spaces, no accents.
 
 Measured image data (use it only if it matches what you see):

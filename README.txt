@@ -108,6 +108,36 @@ To open the guide again later, press "Setup guide" at the top of the window,
 next to the version.
 
 
+Free extras (2.9)
+-----------------
+All of these extra tools are free and live inside the app:
+
+- Accounts: in step 1, "Accounts" lists the saved accounts. Each account
+  keeps its own session, posted photos, texts, draft, voice, calendar,
+  auto post and queue. Switching accounts switches all of it.
+- Post calendar: press "Calendar…" in step 5. It shows the month with the
+  auto post sends. Click a day and press "Pin selected photos", or drag
+  photos from the list onto a day. The auto post posts those photos first
+  that day.
+- First comment: write "First comment" and, if you want, tick "Hashtags in
+  the comment" so the hashtags go in the comment instead of the caption.
+- Frames and fonts: choose Classic, Polaroid, Film, Magazine, Postcard or
+  Gallery in "Look", and more fonts for the signature.
+- Your voice: LightSeeAI saves your published texts (without hashtags) and
+  the AI copies their length and emojis. Tick "Write like my past posts";
+  press "My voice" to see or remove the examples.
+- Post report: press "Post report…" to see published and failed posts, the
+  last 7 days, a table with each post and "Retry failed".
+- Collage and feed grid: "Collage…" joins two or more photos into one
+  1080 px image and adds it to the list; "Feed grid" shows the profile in
+  three columns.
+- Reels and short video: add .mp4, .mov, .m4v or .webm videos. The preview
+  shows the first frame, and the app posts them as Reels (or video stories)
+  at 1080 x 1920 with the frame and the signature. You can cut the start
+  and the end in seconds. Reels need ffmpeg installed; if it is missing, the
+  app says so clearly.
+
+
 The steps of the window
 -----------------------
 The left side of the window shows one step at a time: 1 Account, 2 Photos,

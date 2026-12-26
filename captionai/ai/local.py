@@ -58,6 +58,23 @@ def _language_mismatch(text: str, language: str) -> bool:
     return spanish > 0 and english == 0
 
 
+def _voz_local(settings: Settings, espanol: bool) -> str:
+    """Style samples from the user's past posts, for the small model."""
+    samples = (getattr(settings, "style_samples", "") or "").strip()
+    if not samples:
+        return ""
+    lineas = "\n".join(f"- {line}" for line in samples.splitlines()[:6])
+    if espanol:
+        return (
+            "\n\nMi voz: imita el tono y el largo de estos textos que ya "
+            "publiqué, sin copiarlos:\n" + lineas
+        )
+    return (
+        "\n\nMy voice: match the tone and length of these captions I "
+        "published before, without copying them:\n" + lineas
+    )
+
+
 def build_local_captions_messages(
     settings: Settings, image_data_url: str, count: int
 ) -> list[dict]:
@@ -75,6 +92,7 @@ def build_local_captions_messages(
             "Una sola frase en cada línea, sin hashtags, sin emojis y sin numeración. "
             "Escribe en español."
         )
+        prompt += _voz_local(settings, True)
     else:
         system = (
             "You are a photographer. You always write in English. "
@@ -87,6 +105,7 @@ def build_local_captions_messages(
             "One sentence on each line, with no hashtags, no emojis and no numbering. "
             "Write in English."
         )
+        prompt += _voz_local(settings, False)
     return [
         {"role": "system", "content": system},
         {
@@ -124,6 +143,7 @@ def build_local_caption_messages(
         )
         if avoided:
             prompt += f" No repitas estos textos:\n{avoided}"
+        prompt += _voz_local(settings, True)
     else:
         system = (
             "You are a photographer. You always write in English. "
@@ -137,6 +157,7 @@ def build_local_caption_messages(
         )
         if avoided:
             prompt += f" Do not repeat these captions:\n{avoided}"
+        prompt += _voz_local(settings, False)
     return [
         {"role": "system", "content": system},
         {

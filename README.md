@@ -11,7 +11,7 @@ Publish photos to Instagram from Windows, with a white border and your signature
 <p align="center"><i>The LightSeeAI window: your photos, the preview with the white border
 and the signature, the text of the post, and the publish options.</i></p>
 
-Current version: **2.7**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
+Current version: **2.9**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
 version at the top of the window, and tells you when a newer one is on GitHub.
 
 ## Download and install
@@ -94,6 +94,13 @@ new programs that few people have downloaded yet.
   skip one send without posting it.
 - One photo, one carousel or one story each day: choose "day(s)" next to
   Pause and the hour. LightSeeAI posts one thing a day from the list.
+- Free extras: several accounts (each one with its own session, posted photos,
+  texts, voice, calendar and auto post), a month calendar to pin photos to a
+  day so auto post uses them first, a first comment (with optional hashtags),
+  six frame styles (Classic, Polaroid, Film, Magazine, Postcard, Gallery),
+  more signature fonts, captions that learn your voice from your past posts,
+  a post report with "Retry failed", collage and feed grid preview, and
+  short videos posted as Reels.
 - Add folder: put every photo of a folder in the list with one click.
 - Photo list with thumbnails: each photo shows a small picture next to its
   name. Drag photos from Windows and drop them on the list or on the
