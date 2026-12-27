@@ -2998,6 +2998,7 @@ class BaseConFalsos(BaseConApp):
         app.var_voz_ia.set(True)
         app.var_video_inicio.set("0")
         app.var_video_fin.set("0")
+        app.var_musica.set("None")
         app.var_cuenta_sel.set("")
         app.cuentas = []
         app.cuenta_activa = ""
@@ -7258,6 +7259,103 @@ class PruebaExtrasLibres(unittest.TestCase):
             ) / len(pixeles)
             self.assertLess(gris, 12.0)
 
+    def test_musica_libre_incluida(self):
+        import os
+        import reels
+        pistas = reels.pistas_musica()
+        self.assertGreaterEqual(len(pistas), 3)
+        for nombre, ruta in pistas:
+            self.assertTrue(Path(ruta).is_file(), ruta)
+            self.assertRegex(nombre, r"^[A-Za-z ]+$")
+        self.assertEqual(
+            Path(reels.ruta_musica("Sunny Walk")), Path(pistas[0][1])
+        )
+        self.assertEqual(reels.ruta_musica("None"), "")
+        self.assertEqual(reels.ruta_musica("no existe"), "")
+        with mock.patch.dict(
+            os.environ, {"LIGHTSEEAI_MUSICA": str(self._tmp / "nada")}
+        ):
+            self.assertEqual(reels.pistas_musica(), [])
+
+    def test_video_con_musica_y_corte_sin_ffmpeg_del_sistema(self):
+        import os
+        import reels
+        programa = reels.ffmpeg()
+        if not programa:
+            self.skipTest("ffmpeg no esta instalado")
+        video = self._tmp / "muestra_musica.mp4"
+        reels._correr([
+            programa, "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=2",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            str(video),
+        ])
+        self.assertTrue(video.exists())
+        self.assertFalse(reels.datos_video(video).get("audio"))
+        bin_vacio = self._tmp / "bin_musica"
+        bin_vacio.mkdir()
+        entorno = {
+            "LIGHTSEEAI_FFMPEG": programa,
+            "LIGHTSEEAI_BIN": str(bin_vacio),
+            "PATH": r"C:\Windows\System32",
+        }
+        with mock.patch.dict(os.environ, entorno):
+            self.assertIsNone(shutil.which("ffmpeg"))
+            reel = reels.preparar_video(
+                video, self._tmp / "reel_musica", fondo="#ffffff",
+                desde=0.2, hasta=1.4, musica="Calm Sea",
+            )
+            datos = reels.datos_video(reel)
+            self.assertEqual((datos["ancho"], datos["alto"]), (1080, 1920))
+            self.assertAlmostEqual(datos["duracion"], 1.2, delta=0.35)
+            self.assertTrue(datos.get("audio"))
+            volumen = reels._correr(
+                [programa, "-hide_banner", "-i", str(reel), "-af",
+                 "volumedetect", "-f", "null", "-"], timeout=60,
+            )
+            texto = (volumen.stderr or "") + (volumen.stdout or "")
+            self.assertIn("mean_volume", texto)
+            editado = reels.preparar_video(
+                video, self._tmp / "reel_musica_editado", fondo="#ffffff",
+                desde=0.0, hasta=1.0, giro=180, musica="Sunny Walk",
+                cuadro=lambda imagen: pi.editar_cuadro_video(
+                    imagen, {"giro": 180, "filtro": "B&W"}
+                ),
+            )
+            datos = reels.datos_video(editado)
+            self.assertEqual((datos["ancho"], datos["alto"]), (1080, 1920))
+            self.assertAlmostEqual(datos["duracion"], 1.0, delta=0.35)
+            self.assertTrue(datos.get("audio"))
+
+    def test_reel_de_fotos_con_musica(self):
+        import reels
+        if not reels.disponible():
+            self.skipTest("ffmpeg no esta instalado")
+        fotos = []
+        for indice, color in enumerate(((200, 60, 40), (40, 90, 200))):
+            ruta = self._tmp / f"foto_reel_{indice}.jpg"
+            Image.new("RGB", (600, 600), color).save(ruta, "JPEG", quality=95)
+            fotos.append(ruta)
+        reel = reels.preparar_reel_fotos(
+            fotos, self._tmp / "reel_fotos", musica="Tiny Steps",
+            fondo="#ffffff", segundos=1.0,
+        )
+        datos = reels.datos_video(reel)
+        self.assertEqual((datos["ancho"], datos["alto"]), (1080, 1920))
+        self.assertAlmostEqual(datos["duracion"], 2.0, delta=0.35)
+        self.assertTrue(datos.get("audio"))
+        cuadro = reels.fotograma(reel, 1.4)
+        self.assertIsNotNone(cuadro)
+        with Image.open(cuadro) as im:
+            r, g, b = im.convert("RGB").resize((90, 160)).getpixel((45, 80))
+        self.assertGreater(b, r)
+        mudo = reels.preparar_reel_fotos(
+            fotos, self._tmp / "reel_fotos_mudo", musica="", segundos=1.0,
+        )
+        self.assertFalse(reels.datos_video(mudo).get("audio"))
+        with self.assertRaises(RuntimeError):
+            reels.preparar_reel_fotos([], self._tmp / "vacio")
+
     def test_video_con_ffmpeg(self):
         import reels
         if not reels.disponible():
@@ -7645,6 +7743,108 @@ class PruebaExtrasApp(BaseConFalsos):
         self.assertEqual(visto["corte"], (1.0, 2.0))
         self.assertEqual(visto["edicion"][str(video)]["giro"], 90)
         self.assertEqual(visto["edicion"][str(video)]["filtro"], "Sepia")
+
+    def test_musica_en_ajustes_y_en_el_video(self):
+        app = self.app
+        nombres = [nombre for nombre, _ruta in pi.pistas_musica()]
+        self.assertGreaterEqual(len(nombres), 3)
+        opciones = list(app.combo_musica.cget("values"))
+        self.assertEqual(opciones[0], "None")
+        for nombre in nombres:
+            self.assertIn(nombre, opciones)
+        video = str(self.poner_foto("clip_musica.mp4"))
+        self.usar_fotos(video)
+        app.var_video_inicio.set("1")
+        app.var_video_fin.set("3")
+        app.var_musica.set(nombres[0])
+        app._cambiar_musica()
+        guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(guardado.get("musica"), nombres[0])
+        self.assertEqual(app._musica_elegida(), nombres[0])
+        cuadro = self._tmp / "cuadro_musica.jpg"
+        Image.new("RGB", (200, 150), (100, 80, 60)).save(
+            cuadro, "JPEG", quality=95
+        )
+        with mock.patch.object(pi, "fotograma", return_value=cuadro), \
+                mock.patch.object(
+                    pi, "datos_video", return_value={"duracion": 10.0}
+                ):
+            app._mostrar_vista()
+        self.assertIn(
+            "music: " + nombres[0], str(app.etiqueta_vista.cget("text"))
+        )
+        capturado = {}
+
+        def falso_preparar(*args, **kwargs):
+            capturado.update(kwargs)
+            destino = Path(self._tmp) / "reel_musica.mp4"
+            destino.write_bytes(b"reel")
+            return destino
+
+        app._video_musica = app._musica_elegida()
+        with mock.patch.object(pi, "preparar_video", side_effect=falso_preparar):
+            app._preparar_video_archivo(
+                video, self._tmp, False, "", "abajo_derecha", {}
+            )
+        self.assertEqual(
+            Path(capturado.get("musica")), Path(pi.ruta_musica(nombres[0]))
+        )
+        app.var_musica.set(nombres[1])
+        app._guardar_ajustes()
+        app.var_musica.set("None")
+        app._cargar_ajustes()
+        self.assertEqual(app._musica_elegida(), nombres[1])
+        app.var_musica.set("None")
+        self.assertEqual(app._musica_elegida(), "")
+
+    def test_publicar_reel_de_fotos_con_musica(self):
+        app = self.app
+        nombres = [nombre for nombre, _ruta in pi.pistas_musica()]
+        foto1 = str(self.poner_foto("reel_a.jpg"))
+        foto2 = str(self.poner_foto("reel_b.jpg"))
+        self.usar_fotos(foto1, foto2)
+        app.var_borde.set(True)
+        app.var_musica.set(nombres[0])
+        visto = {}
+
+        def falso_reel(imagenes, carpeta, **kwargs):
+            visto["imagenes"] = list(imagenes)
+            visto["kwargs"] = kwargs
+            visto["musica_envio"] = app._video_musica
+            destino = Path(carpeta) / "reel_fotos.mp4"
+            destino.write_bytes(b"reel")
+            return destino
+
+        with mock.patch.object(pi, "preparar_reel_fotos", side_effect=falso_reel):
+            self.publicar("Reel de fotos", destino="reel")
+        self.assertEqual(len(self.cliente.reels), 1)
+        self.assertEqual(self.cliente.reels[0][1], "Reel de fotos")
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(len(visto["imagenes"]), 2)
+        self.assertEqual(
+            Path(visto["kwargs"]["musica"]), Path(pi.ruta_musica(nombres[0]))
+        )
+        self.assertEqual(visto["kwargs"]["fondo"], "#ffffff")
+        self.assertEqual(visto["kwargs"]["segundos"], pi.SEGUNDOS_FOTO_REEL)
+        self.assertEqual(visto["musica_envio"], nombres[0])
+        self.assertNotIn(foto1, app.fotos)
+        self.assertNotIn(foto2, app.fotos)
+        posts = pi.leer_posts(pi.HISTORIAL_POSTS_FILE)
+        self.assertEqual(posts[-1]["destino"], "Photo reel")
+        self.assertEqual(len(posts[-1]["fotos"]), 2)
+
+    def test_reel_de_fotos_rechaza_videos(self):
+        app = self.app
+        video = self.poner_foto("clip_reel.mp4")
+        self.usar_fotos(video)
+        app.var_destino.set("reel")
+        app.publicar()
+        self.assertTrue(any(
+            tipo == "showinfo" and "only works with photos" in str(args)
+            for tipo, args in self.dialogos
+        ))
+        self.assertIsNone(self.revision())
+        self.assertEqual(self.cliente.reels, [])
 
     def test_video_se_publica_como_reel(self):
         app = self.app

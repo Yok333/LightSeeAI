@@ -76,6 +76,7 @@ def main():
         "--windowed", "--name", "LightSeeAI", "--icon", "icono.ico",
         "--add-data", "icono.ico;.", "--add-data", "logo.png;.",
         "--add-data", "assets/local_ai;assets/local_ai",
+        "--add-data", "assets/musica;assets/musica",
         "--hidden-import", "caption_window", "--hidden-import", "captionai",
         "--collect-all", "tkinterdnd2", "--collect-all", "pillow_heif",
         "--collect-all", "pystray", "publicar_instagram.py",

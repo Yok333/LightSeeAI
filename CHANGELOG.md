@@ -35,11 +35,19 @@ of the window.
 - Reels y video corto: la app abre videos .mp4, .mov, .m4v y .webm. Los
   videos usan el panel de edición: giro, espejo, recorte (zoom, centro y
   relación), luz, color, filtros, efectos y presets. La vista previa muestra
-  el cuadro del inicio del corte con esa edición y cambia al mover "Reel cut
-  (seconds)". Los publica como Reel (o historia con video) en 1080 × 1920
-  con marco, firma y audio, y permite cortar el inicio y el fin en segundos.
-  Usa ffmpeg; si falta, el botón "Download ffmpeg" en la cabecera lo
-  descarga (con progreso), comprueba su SHA256 y lo guarda en "datos/bin".
+  el cuadro del inicio del corte con esa edición y cambia al mover "Video
+  cut (seconds)", que corta el inicio y el fin en segundos y muestra cuánto
+  dura el corte. Los publica como Reel (o historia con video) en 1080 × 1920
+  con marco, firma y audio. Usa ffmpeg; si falta, el botón "Download ffmpeg"
+  en la cabecera lo descarga (con progreso), comprueba su SHA256 y lo guarda
+  en "datos/bin".
+- Música libre: "Music" en Publish tiene cinco pistas originales hechas
+  para LightSeeAI (Sunny Walk, Calm Sea, City Lights, Golden Hour y Tiny
+  Steps). En un video, la pista es el sonido del Reel: se mezcla con el sonido
+  original (al 35 %) y baja al final. La misma música sirve para fotos con
+  "Reel: all photos in one video" en Publish: une las fotos con su marco,
+  firma y edición en un Reel vertical (3 s cada foto, hasta 30 fotos) con
+  esa música. Las pistas están en "assets/musica" y se pueden usar gratis.
 - Auto post en segundo plano: la app instalada crea una tarea de Windows
   ("LightSeeAI AutoPost") con los días y horas del auto post de la cuenta
   activa. Windows abre la app en la bandeja a esa hora aunque estuviera

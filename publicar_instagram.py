@@ -87,8 +87,9 @@ from extras import (
     resumen_posts,
 )
 from reels import (
-    ALTO_REEL, ANCHO_REEL, EXTENSIONES_VIDEO, datos_video, disponible,
-    es_video, fotograma, instalar_ffmpeg, preparar_video,
+    ALTO_REEL, ANCHO_REEL, EXTENSIONES_VIDEO, SEGUNDOS_FOTO_REEL,
+    datos_video, disponible, es_video, fotograma, instalar_ffmpeg,
+    pistas_musica, preparar_reel_fotos, preparar_video, ruta_musica,
 )
 
 try:  # Icono en la bandeja del sistema, junto al reloj
@@ -2857,6 +2858,7 @@ class App:
         self.var_voz_ia = tk.BooleanVar(value=True)
         self.var_video_inicio = tk.StringVar(value="0")
         self.var_video_fin = tk.StringVar(value="0")
+        self.var_musica = tk.StringVar(value="None")
         self.var_cuenta_sel = tk.StringVar(value="")
         self.var_firma_logo = tk.BooleanVar(value=False)
         self.ruta_logo_firma = ""
@@ -2919,6 +2921,9 @@ class App:
         self._video_corte = (0.0, 0.0)
         self._video_marco = {}
         self._video_edicion = {}
+        self._video_musica = ""
+        self._reel_parametros = {}
+        self._reel_fondo = "#000000"
         self._voz_cache = ""
         self._calendario = {}
         self.detener = threading.Event()
@@ -4227,6 +4232,9 @@ class App:
         self._opcion(accion, "Story: only the first photo", "historia").pack(
             anchor="w", pady=(6, 0)
         )
+        self._opcion(accion, "Reel: all photos in one video", "reel").pack(
+            anchor="w", pady=(6, 0)
+        )
 
         fila_pausa = tk.Frame(accion, bg=TARJETA)
         fila_pausa.pack(fill="x", pady=(10, 0))
@@ -4296,7 +4304,7 @@ class App:
 
         fila_video = tk.Frame(accion, bg=TARJETA)
         fila_video.pack(fill="x", pady=(6, 0))
-        tk.Label(fila_video, text="Reel cut (seconds)", bg=TARJETA,
+        tk.Label(fila_video, text="Video cut (seconds)", bg=TARJETA,
                  fg=TEXTO_SUAVE, font=(FUENTE, 9)).pack(side="left")
         tk.Label(fila_video, text="from", bg=TARJETA, fg=TEXTO_SUAVE,
                  font=(FUENTE, 8)).pack(side="left", padx=(8, 0))
@@ -4317,6 +4325,22 @@ class App:
                  font=(FUENTE, 8)).pack(side="left", padx=(4, 0))
         self.var_video_inicio.trace_add("write", lambda *_: self._cambiar_corte_video())
         self.var_video_fin.trace_add("write", lambda *_: self._cambiar_corte_video())
+
+        fila_musica = tk.Frame(accion, bg=TARJETA)
+        fila_musica.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_musica, text="Music", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left")
+        self.combo_musica = ttk.Combobox(
+            fila_musica, textvariable=self.var_musica, state="readonly",
+            width=14, values=["None"] + [
+                nombre for nombre, _ruta in pistas_musica()
+            ],
+        )
+        self.combo_musica.pack(side="left", padx=(8, 0))
+        self.combo_musica.bind("<<ComboboxSelected>>", self._cambiar_musica)
+        tk.Label(fila_musica, text="free tracks · for videos and the photo reel",
+                 bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left", padx=(8, 0))
 
         fila_auto = tk.Frame(accion, bg=TARJETA)
         fila_auto.pack(fill="x", pady=(10, 0))
@@ -6086,7 +6110,7 @@ class App:
             hora = 10
         self.var_pausa_hora.set(str(max(0, min(23, hora))))
         destino = ajustes.get("destino", "feed")
-        if destino in ("feed", "separadas", "historia"):
+        if destino in ("feed", "separadas", "historia", "reel"):
             self.var_destino.set(destino)
         self.var_reintentar.set(bool(ajustes.get("reintentar", True)))
         self.var_vigilar.set(bool(ajustes.get("vigilar", False)))
@@ -6178,6 +6202,10 @@ class App:
         self.var_voz_ia.set(bool(ajustes.get("voz_ia", True)))
         self.var_video_inicio.set(str(ajustes.get("video_inicio", "0")))
         self.var_video_fin.set(str(ajustes.get("video_fin", "0")))
+        musica = str(ajustes.get("musica", "None") or "None")
+        if musica not in [nombre for nombre, _ruta in pistas_musica()]:
+            musica = "None"
+        self.var_musica.set(musica)
         fondo = str(ajustes.get("fondo", FONDOS_FOTO[0]))
         if fondo in FONDOS_FOTO:
             self.var_fondo.set(fondo)
@@ -6293,6 +6321,7 @@ class App:
             "voz_ia": bool(self.var_voz_ia.get()),
             "video_inicio": str(self.var_video_inicio.get()).strip(),
             "video_fin": str(self.var_video_fin.get()).strip(),
+            "musica": self.var_musica.get(),
             "estilo_defecto": self.estilo_defecto,
             "preset_favoritos": list(self.preset_favoritos),
             "export_calidad": self.export_calidad,
@@ -6826,6 +6855,25 @@ class App:
         if es_video(self.fotos[indice]):
             self._mostrar_vista()
 
+    def _musica_elegida(self):
+        """Nombre de la pista libre elegida, o "" si es «None»."""
+        nombre = str(self.var_musica.get() or "None")
+        return nombre if ruta_musica(nombre) else ""
+
+    def _cambiar_musica(self, _evento=None):
+        """Guarda la música y actualiza la vista previa del video."""
+        self._guardar_ajustes()
+        if getattr(self, "_cargando_ajustes", False):
+            return
+        try:
+            indice = self._indice_vista()
+        except (tk.TclError, AttributeError):
+            return
+        if indice is None or indice >= len(self.fotos):
+            return
+        if es_video(self.fotos[indice]):
+            self._mostrar_vista()
+
     # ------------------------------------------------------------ comentario
     def _comentario_post(self):
         """Primer comentario: el texto de la caja y, si se pide, los hashtags."""
@@ -6957,6 +7005,7 @@ class App:
         destino = str(self._destino_tanda or self.var_destino.get() or "")
         etiqueta = {
             "feed": "Carousel", "separadas": "Photo", "historia": "Story",
+            "reel": "Photo reel",
         }.get(destino, destino or "Post")
         if any(es_video(r) for r in rutas):
             etiqueta = "Video story" if destino == "historia" else "Reel"
@@ -7431,10 +7480,71 @@ class App:
         if edicion_video_activa(parametros):
             giro = int(normalizar_edicion(parametros).get("giro") or 0) % 360
             cuadro = lambda imagen, p=parametros: editar_cuadro_video(imagen, p)
+        musica = ruta_musica(getattr(self, "_video_musica", "")) or ""
         return preparar_video(
             ruta, carpeta, overlay=overlay, fondo=color,
             desde=inicio, hasta=fin, cuadro=cuadro, giro=giro,
+            musica=musica,
         )
+
+    def _fondo_reel(self, borde):
+        """Color de fondo del reel de fotos: el del marco, o negro."""
+        if not borde:
+            return "#000000"
+        marco = getattr(self, "_video_marco", {}) or {}
+        tipo = marco_efectivo(str(marco.get("tipo") or "Classic"), False)
+        rgb = _rgb_de(str(marco.get("color") or "#ffffff"))
+        if tipo == "Film":
+            rgb = (13, 13, 15)
+        elif tipo == "Postcard" and rgb == (255, 255, 255):
+            rgb = (244, 239, 230)
+        return "#%02x%02x%02x" % rgb
+
+    def _publicar_reel_fotos(self, fotos, texto, borde, firma, posicion,
+                             pausa, carpeta, estilo=None):
+        """Une las fotos en un video vertical con música y lo publica como Reel."""
+        if not self._esperar_tope():
+            raise Detenido()
+        total = len(fotos)
+        self._avisar("avance", f"Photo reel: {total} photo(s)...")
+        parametros = getattr(self, "_reel_parametros", {}) or {}
+        sub = Path(carpeta) / "reel_fotos"
+        sub.mkdir(parents=True, exist_ok=True)
+        listas = []
+        for ruta in fotos:
+            self._avisar("log", f"Preparing {Path(ruta).name}...")
+            datos = parametros.get(ruta) or self._parametros_foto(ruta)
+            listas.append(
+                preparar_foto(
+                    ruta, sub, borde, firma, posicion, estilo, **datos
+                )
+            )
+        self._avisar(
+            "log", f"Making the photo reel with {total} photo(s)..."
+        )
+        musica = ruta_musica(
+            getattr(self, "_video_musica", "")
+        ) or ""
+        archivo = preparar_reel_fotos(
+            listas, carpeta, musica=musica,
+            fondo=getattr(self, "_reel_fondo", "#000000"),
+            segundos=SEGUNDOS_FOTO_REEL,
+        )
+        self._avisar("log", "Posting the photo reel...")
+        resultado = self._intentar(
+            lambda: self.cliente.clip_upload(archivo, texto),
+            "Photo reel upload",
+        )
+        codigo = str(getattr(resultado, "code", "") or "")
+        pk = str(getattr(resultado, "pk", "") or "")
+        enlace = codigo or pk
+        self._avisar("log", f"Photo reel posted. Code: {enlace}")
+        self._avisar("publicadas", (fotos, enlace))
+        self._avisar("posthecho", (codigo, pk, total))
+        self._comentar_post(resultado)
+        self._guardar_ejemplo_voz(texto)
+        archivo.unlink(missing_ok=True)
+        self._avisar("publicado", str(enlace))
 
     def _publicar_videos(self, videos, texto, borde, firma, posicion, pausa,
                          carpeta, estilo=None):
@@ -8145,7 +8255,8 @@ class App:
                 )
         else:
             self.spin_pausa.configure(
-                state="disabled" if destino == "historia" else "normal"
+                state="disabled"
+                if destino in ("historia", "reel") else "normal"
             )
             self.fila_pausa_hora.pack_forget()
         if destino == "separadas":
@@ -8155,6 +8266,12 @@ class App:
         elif destino == "feed":
             self.estado(
                 "10 photos go in one carousel. More photos go in a new carousel.",
+                "#555",
+            )
+        elif destino == "reel":
+            self.estado(
+                "The photos go out as one Reel with the music you chose. "
+                f"{SEGUNDOS_FOTO_REEL:g} s each.",
                 "#555",
             )
 
@@ -12773,9 +12890,20 @@ class App:
                 corte = f"cut {inicio:.1f} s"
                 if fin > inicio:
                     corte += f"–{fin:.1f} s"
+                    largo_corte = fin - inicio
+                else:
+                    total_v = float(datos_v.get("duracion") or 0.0)
+                    largo_corte = (
+                        max(0.0, total_v - inicio) if total_v else 0.0
+                    )
+                if largo_corte:
+                    corte += f" ({largo_corte:.1f} s)"
                 texto += f"  ·  {corte}"
             if edicion_video_activa(parametros):
                 texto += "  ·  edited"
+            musica = self._musica_elegida()
+            if musica:
+                texto += f"  ·  music: {musica}"
             self.etiqueta_vista.configure(text=texto)
             self._pintar_histogramas(None)
         except (OSError, UnidentifiedImageError, ValueError) as error:
@@ -13569,6 +13697,22 @@ class App:
                 "Type the signature text, choose a logo image or uncheck the box.",
             )
             return
+        if destino == "reel":
+            if any(es_video(r) for r in fotos):
+                messagebox.showinfo(
+                    "Photo reel",
+                    "The photo reel only works with photos. Remove the videos "
+                    "or choose another destination.",
+                )
+                return
+            if len(fotos) * SEGUNDOS_FOTO_REEL > 90:
+                messagebox.showinfo(
+                    "Photo reel",
+                    "Instagram Reels take up to 90 seconds. With "
+                    f"{SEGUNDOS_FOTO_REEL:g} seconds each, choose 30 photos "
+                    "or less, or another destination.",
+                )
+                return
         posicion = self._posicion()
         estilo = self._estilo_firma()
         pausa = self._leer_pausa()
@@ -13607,6 +13751,13 @@ class App:
         dias = self._pausa_es_dias(pausa)
         cada_dia = f"one each day at {pausa['hora']:02d}:00"
         minutos = pausa["valor"]
+        if destino == "reel":
+            musica = self._musica_elegida()
+            cual = f"Music: {musica}." if musica else "No music."
+            return (
+                f"Reel: {len(fotos)} photo(s) in one video, "
+                f"{SEGUNDOS_FOTO_REEL:g} s each. {cual}"
+            )
         if destino == "historia":
             if dias and len(fotos) > 1:
                 return f"Story: {len(fotos)} stories, {cada_dia}."
@@ -13755,6 +13906,13 @@ class App:
             ruta: self._transformacion(ruta)
             for ruta in fotos if es_video(ruta)
         }
+        self._video_musica = self._musica_elegida()
+        if destino == "reel":
+            self._reel_parametros = {
+                ruta: dict(self._parametros_foto(ruta))
+                for ruta in fotos if not es_video(ruta)
+            }
+            self._reel_fondo = self._fondo_reel(borde)
         if not auto:
             self._limpiar_fallidas()
         self._guardar_ajustes()
@@ -13825,6 +13983,12 @@ class App:
                 self._avisar("log", "No signature on the photos.")
             if not borde:
                 self._avisar("log", "White border off: photos are cropped at the center.")
+
+            if destino == "reel":
+                self._publicar_reel_fotos(
+                    fotos, texto, borde, firma, posicion, pausa, carpeta, estilo
+                )
+                return
 
             videos = [r for r in fotos if es_video(r)]
             if videos and destino in ("feed", "separadas"):

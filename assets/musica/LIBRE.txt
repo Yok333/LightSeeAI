@@ -1,0 +1,16 @@
+LightSeeAI - Free music
+=======================
+
+These five tracks are original music made for LightSeeAI with the script
+"generar_musica.py" of the project. They have no samples, voices or
+melodies from other songs.
+
+You can use them free of charge in your posts, videos and Reels, also for
+commercial accounts. You do not need to credit LightSeeAI.
+
+Tracks:
+- Sunny Walk (sunny_walk.m4a)
+- Calm Sea (calm_sea.m4a)
+- City Lights (city_lights.m4a)
+- Golden Hour (golden_hour.m4a)
+- Tiny Steps (tiny_steps.m4a)

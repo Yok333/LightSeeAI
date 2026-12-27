@@ -139,12 +139,19 @@ All of these extra tools are free and live inside the app:
   light, colour, filters, effects and presets. The preview shows the frame
   at the cut start with that edit. The app posts them as Reels (or video
   stories) at 1080 x 1920 with the frame, the signature and the audio. You
-  can cut the start and the end in seconds; change "Reel cut (seconds)" to
-  see the new start frame in the preview. Videos use ffmpeg, a free video
-  tool. If it is missing, the window shows "Download ffmpeg" at the top:
-  press it and the app downloads ffmpeg (about 120 MB), checks its SHA256
-  and keeps it in "datos/bin". You can also install ffmpeg yourself or put
-  it on the PATH.
+  can cut the start and the end in seconds in "Video cut (seconds)"; the
+  preview shows the new start frame and the length of the cut. Videos use
+  ffmpeg, a free video tool. If it is missing, the window shows "Download
+  ffmpeg" at the top: press it and the app downloads ffmpeg (about 120 MB),
+  checks its SHA256 and keeps it in "datos/bin". You can also install
+  ffmpeg yourself or put it on the PATH.
+- Free music: the "Music" list in Publish has five original tracks made for
+  LightSeeAI (Sunny Walk, Calm Sea, City Lights, Golden Hour and Tiny
+  Steps). Choose one for a video and it becomes the sound of the Reel; the
+  original sound of the video stays at 35 % and the music fades out at the
+  end. The same list works for photos: choose "Reel: all photos in one
+  video" in Publish and the app joins the photos with their border, frame,
+  signature and edit in one vertical Reel (3 seconds each) with that music.
 
 
 The steps of the window
@@ -257,6 +264,9 @@ Post
      them.
    - "Story: only the first photo". With "day(s)" in the pause and several
      photos in the list, the app posts one story each day instead.
+   - "Reel: all photos in one video": the photos go out as one vertical
+     Reel with the music you chose. Each photo stays 3 seconds; the Reel
+     takes up to 30 photos (90 seconds).
 
 Next to "Pause" there is a list: "minute(s)" or "day(s)".
 

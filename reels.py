@@ -27,10 +27,67 @@ BANDERA = 0x08000000 if os.name == "nt" else 0
 URL_FFMPEG_ZIP = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
 URL_FFMPEG_SHA = URL_FFMPEG_ZIP + ".sha256"
 
+# Música libre que viene con la app: pistas originales hechas con
+# generar_musica.py. El nombre es el que se ve en la ventana.
+MUSICAS = (
+    ("Sunny Walk", "sunny_walk.m4a"),
+    ("Calm Sea", "calm_sea.m4a"),
+    ("City Lights", "city_lights.m4a"),
+    ("Golden Hour", "golden_hour.m4a"),
+    ("Tiny Steps", "tiny_steps.m4a"),
+)
+SEGUNDOS_FOTO_REEL = 3.0
+VOLUMEN_MUSICA = 1.0
+VOLUMEN_ORIGINAL = 0.35
+
 
 def es_video(ruta):
     """True if the path has a video extension."""
     return Path(str(ruta or "")).suffix.lower() in EXTENSIONES_VIDEO
+
+
+def carpeta_musica():
+    """Folder with the free music tracks that come with LightSeeAI."""
+    ruta = os.environ.get("LIGHTSEEAI_MUSICA", "").strip()
+    if ruta:
+        return Path(ruta)
+    if getattr(sys, "frozen", False):
+        base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    else:
+        base = Path(__file__).resolve().parent
+    return base / "assets" / "musica"
+
+
+def pistas_musica():
+    """List of (name, path) of the free music tracks found on disk."""
+    carpeta = carpeta_musica()
+    return [
+        (nombre, str(carpeta / archivo))
+        for nombre, archivo in MUSICAS
+        if (carpeta / archivo).is_file()
+    ]
+
+
+def ruta_musica(nombre):
+    """Path of a free track (by name or file name), or of an audio file.
+
+    Returns "" when there is no such track or the name is "None".
+    """
+    texto = str(nombre or "").strip()
+    if not texto or texto.lower() in ("none", "ninguna"):
+        return ""
+    try:
+        archivo = Path(texto)
+        if archivo.is_file():
+            return str(archivo)
+    except OSError:
+        pass
+    for clave, archivo in MUSICAS:
+        if texto.lower() in (clave.lower(), Path(archivo).stem.lower()):
+            ruta = carpeta_musica() / archivo
+            if ruta.is_file():
+                return str(ruta)
+    return ""
 
 
 def carpeta_bin():
@@ -180,6 +237,7 @@ def datos_video(ruta):
     giro = re.search(r"rotation of\s*(-?\d+)", texto)
     if giro:
         datos["rotacion"] = int(giro.group(1)) % 360
+    datos["audio"] = bool(re.search(r"Audio:", texto))
     if not datos.get("duracion"):
         return {}
     return datos
@@ -225,6 +283,21 @@ def fotograma(ruta, segundo=0.0):
     return destino
 
 
+def _filtro_audio(con_audio, idx_video, idx_musica, total=0.0):
+    """Audio filter: free music, mixed with the video sound if it has one."""
+    fade = ""
+    if total and total > 2.0:
+        fade = f",afade=t=out:st={max(0.0, total - 1.5):.3f}:d=1.5"
+    if con_audio:
+        return (
+            f"[{idx_video}:a]volume={VOLUMEN_ORIGINAL:g}[orig];"
+            f"[{idx_musica}:a]volume={VOLUMEN_MUSICA:g}{fade}[mus];"
+            "[orig][mus]amix=inputs=2:duration=longest:"
+            "dropout_transition=0[a]"
+        )
+    return f"[{idx_musica}:a]volume={VOLUMEN_MUSICA:g}{fade}[a]"
+
+
 def _leer_todo(flujo, tamano):
     """Read up to ``tamano`` bytes from a pipe, even in small chunks."""
     partes = []
@@ -239,7 +312,7 @@ def _leer_todo(flujo, tamano):
 
 
 def _preparar_cuadros(origen, destino, overlay, color, inicio, largo, cuadro,
-                      programa, giro):
+                      programa, giro, musica="", total=0.0):
     """Make the reel frame by frame with ``cuadro`` (the Edit panel look).
 
     ffmpeg reads the frames (cut and scaled to fit a vertical reel); Pillow
@@ -253,6 +326,7 @@ def _preparar_cuadros(origen, destino, overlay, color, inicio, largo, cuadro,
     alto = int(datos.get("alto") or 0)
     if ancho <= 0 or alto <= 0:
         raise RuntimeError("The video size could not be read.")
+    tiene_audio = bool(datos.get("audio"))
     rotacion = int(datos.get("rotacion") or 0) % 360
     if rotacion in (90, 270):
         ancho, alto = alto, ancho
@@ -309,16 +383,32 @@ def _preparar_cuadros(origen, destino, overlay, color, inicio, largo, cuadro,
             f"pad={ANCHO_REEL}:{ALTO_REEL}:(ow-iw)/2:(oh-ih)/2:"
             f"color=0x{color}[base]"
         )
+        idx_musica = None
         if overlay:
+            idx_musica = 3 if musica else None
             orden += ["-i", str(overlay)]
             filtro += ";[base][2:v]overlay=0:0:format=auto,format=yuv420p[v]"
         else:
+            idx_musica = 2 if musica else None
             filtro += ";[base]format=yuv420p[v]"
+        if musica:
+            orden += ["-stream_loop", "-1", "-i", str(musica)]
+            filtro += ";" + _filtro_audio(
+                tiene_audio, 1, idx_musica, total
+            )
+        orden += ["-filter_complex", filtro, "-map", "[v]"]
+        if musica:
+            orden += ["-map", "[a]"]
+        else:
+            orden += ["-map", "1:a?"]
+        if total > 0:
+            orden += ["-t", f"{total:.3f}"]
+        elif not musica:
+            orden += ["-shortest"]
         orden += [
-            "-filter_complex", filtro, "-map", "[v]", "-map", "1:a?",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
             "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
-            "-pix_fmt", "yuv420p", "-shortest", str(destino),
+            "-pix_fmt", "yuv420p", str(destino),
         ]
         p_escribe = subprocess.Popen(
             orden, stdin=subprocess.PIPE, stderr=errores, creationflags=bandera,
@@ -372,7 +462,7 @@ def _preparar_cuadros(origen, destino, overlay, color, inicio, largo, cuadro,
 
 
 def preparar_video(origen, carpeta, overlay=None, fondo="#ffffff", desde=0.0,
-                   hasta=0.0, cuadro=None, giro=0):
+                   hasta=0.0, cuadro=None, giro=0, musica=""):
     """Cut the video, fit it in a vertical reel and draw the frame overlay.
 
     ``overlay`` is a PNG of the same size with the frame and the signature;
@@ -380,6 +470,8 @@ def preparar_video(origen, carpeta, overlay=None, fondo="#ffffff", desde=0.0,
     in ``hasta`` means «to the end». When ``cuadro`` is given (a function
     that takes a PIL image and returns the edited one), every frame gets the
     Edit panel look; ``giro`` (0/90/180/270) is the rotation of that look.
+    ``musica`` is a free track name or an audio file: it becomes the sound
+    of the reel (mixed with the video sound when the video has one).
     Returns the path of the MP4.
     """
     programa = ffmpeg()
@@ -408,10 +500,18 @@ def preparar_video(origen, carpeta, overlay=None, fondo="#ffffff", desde=0.0,
     except (TypeError, ValueError):
         fin = 0.0
     largo = fin - inicio if fin > inicio else 0.0
+    ruta_mus = ruta_musica(musica)
+    total = largo
+    datos_mus = {}
+    if ruta_mus:
+        datos_mus = datos_video(origen)
+        if total <= 0:
+            duracion = float(datos_mus.get("duracion") or 0.0)
+            total = max(0.0, duracion - inicio)
     if cuadro is not None:
         _preparar_cuadros(
             origen, destino, overlay, color, inicio, largo, cuadro, programa,
-            giro,
+            giro, musica=ruta_mus, total=total,
         )
         return destino
     filtro = (
@@ -424,14 +524,36 @@ def preparar_video(origen, carpeta, overlay=None, fondo="#ffffff", desde=0.0,
     if inicio > 0:
         orden += ["-ss", f"{inicio:.2f}"]
     orden += ["-i", str(origen)]
+    indice = 1
+    idx_overlay = None
+    idx_musica = None
     if overlay:
+        idx_overlay = indice
+        indice += 1
         orden += ["-i", str(overlay)]
-        filtro += ";[base][1:v]overlay=0:0:format=auto,format=yuv420p[v]"
+    if ruta_mus:
+        idx_musica = indice
+        orden += ["-stream_loop", "-1", "-i", ruta_mus]
+    if overlay:
+        filtro += (
+            f";[base][{idx_overlay}:v]overlay=0:0:format=auto,"
+            "format=yuv420p[v]"
+        )
     else:
         filtro += ";[base]format=yuv420p[v]"
-    orden += ["-filter_complex", filtro, "-map", "[v]", "-map", "0:a?"]
-    if largo > 0:
-        orden += ["-t", f"{largo:.2f}"]
+    if ruta_mus:
+        filtro += ";" + _filtro_audio(
+            bool(datos_mus.get("audio")), 0, idx_musica, total
+        )
+    orden += ["-filter_complex", filtro, "-map", "[v]"]
+    if ruta_mus:
+        orden += ["-map", "[a]"]
+    else:
+        orden += ["-map", "0:a?"]
+    if total > 0:
+        orden += ["-t", f"{total:.2f}"]
+    elif ruta_mus:
+        orden += ["-shortest"]
     orden += [
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
@@ -447,3 +569,105 @@ def preparar_video(origen, carpeta, overlay=None, fondo="#ffffff", desde=0.0,
             "The video could not be prepared." + (f" {detalle}" if detalle else "")
         )
     return destino
+
+
+def preparar_reel_fotos(imagenes, carpeta, musica="", fondo="#000000",
+                        segundos=SEGUNDOS_FOTO_REEL, fps=30):
+    """Join ready photos into a vertical Reel with the free music.
+
+    Every photo stays ``segundos`` seconds on a 1080x1920 canvas with the
+    ``fondo`` colour. ``musica`` is a free track name or an audio file; the
+    track loops if it is shorter than the reel. Returns the path of the MP4.
+    """
+    from PIL import Image, ImageOps
+
+    programa = ffmpeg()
+    if not programa:
+        raise RuntimeError(
+            "Video needs ffmpeg. Press «Download ffmpeg» in LightSeeAI, or "
+            "install ffmpeg or put ffmpeg.exe on the PATH."
+        )
+    fotos = [Path(str(r)) for r in (imagenes or []) if Path(str(r)).is_file()]
+    if not fotos:
+        raise RuntimeError("The photo reel needs at least one photo.")
+    try:
+        segundos = max(0.5, min(15.0, float(segundos or 3.0)))
+    except (TypeError, ValueError):
+        segundos = SEGUNDOS_FOTO_REEL
+    ruta_mus = ruta_musica(musica)
+    color = str(fondo or "#000000").strip().lstrip("#")
+    if len(color) != 6:
+        color = "000000"
+    try:
+        rgb = tuple(int(color[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        rgb = (0, 0, 0)
+        color = "000000"
+    carpeta = Path(carpeta)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    destino = carpeta / "reel_fotos.mp4"
+    numero = 1
+    while destino.exists():
+        destino = carpeta / f"reel_fotos_{numero}.mp4"
+        numero += 1
+    temporal = Path(tempfile.mkdtemp(prefix="lightseeai_reel_"))
+    try:
+        lineas = []
+        for indice, foto in enumerate(fotos):
+            with Image.open(foto) as original:
+                imagen = ImageOps.exif_transpose(original).convert("RGB")
+            imagen.thumbnail((ANCHO_REEL, ALTO_REEL), Image.Resampling.LANCZOS)
+            lienzo = Image.new("RGB", (ANCHO_REEL, ALTO_REEL), rgb)
+            x = (ANCHO_REEL - imagen.width) // 2
+            y = (ALTO_REEL - imagen.height) // 2
+            lienzo.paste(imagen, (x, y))
+            cuadro = temporal / f"cuadro_{indice:03d}.jpg"
+            lienzo.save(cuadro, "JPEG", quality=93)
+            ruta_txt = str(cuadro).replace("\\", "/").replace("'", "'\\''")
+            lineas.append(f"file '{ruta_txt}'")
+            lineas.append(f"duration {segundos:.3f}")
+        ultimo = temporal / f"cuadro_{len(fotos) - 1:03d}.jpg"
+        ruta_txt = str(ultimo).replace("\\", "/").replace("'", "'\\''")
+        lineas.append(f"file '{ruta_txt}'")
+        lista = temporal / "lista.txt"
+        lista.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+        total = segundos * len(fotos)
+        orden = [
+            programa, "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "concat", "-safe", "0", "-i", str(lista),
+        ]
+        if ruta_mus:
+            orden += ["-stream_loop", "-1", "-i", ruta_mus]
+        orden += [
+            "-vf", f"fps={fps:g},format=yuv420p,setsar=1",
+            "-map", "0:v",
+        ]
+        if ruta_mus:
+            orden += ["-map", "1:a", "-c:a", "aac", "-b:a", "128k"]
+            if total > 2.0:
+                orden += [
+                    "-af",
+                    f"afade=t=out:st={max(0.0, total - 1.5):.3f}:d=1.5",
+                ]
+        orden += [
+            "-t", f"{total:.3f}",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(destino),
+        ]
+        salida = _correr(orden, timeout=900)
+        if salida is None or not destino.is_file() or destino.stat().st_size == 0:
+            detalle = ""
+            if salida is not None:
+                detalle = (salida.stderr or "").strip().splitlines()
+                detalle = detalle[-1] if detalle else ""
+            raise RuntimeError(
+                "The photo reel could not be prepared."
+                + (f" {detalle}" if detalle else "")
+            )
+        return destino
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(
+            f"The photo reel could not be prepared: {error}"
+        ) from error
+    finally:
+        shutil.rmtree(temporal, ignore_errors=True)
