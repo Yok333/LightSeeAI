@@ -440,7 +440,9 @@ AYUDAS_SECCION = {
     "cuenta": "Sign in to Instagram. The session stays saved on this "
               "computer. LightSeeAI signs in as an Android phone (a "
               "Pixel 8 Pro). An email from Instagram about that new "
-              "session, or a code, is the app.",
+              "session, or a code, is the app. When the app opens, it uses "
+              "the saved session; it never signs in with your password by "
+              "itself.",
     "fotos": "Add the photos for this post. Drag files here or choose a "
              "folder. Each photo shows if it has its own text or if it was "
              "posted before.",
@@ -14823,6 +14825,9 @@ class App:
         self.entrada_usuario.focus_set()
 
     def conectar(self, codigo="", solo_sesion=False):
+        if self.ocupado:
+            # Ya hay una conexion en curso: no se abre otra a la vez.
+            return
         usuario = self.entrada_usuario.get().strip()
         clave = self.entrada_clave.get()
         if solo_sesion and not SESSION_FILE.exists():
@@ -14872,16 +14877,10 @@ class App:
             try:
                 nombre = cliente.account_info().username
             except LoginRequired:
-                if not (usuario and clave):
-                    raise
-                # La sesion ya no sirve: ahora si, inicia sesion con la clave.
-                self._avisar(
-                    "log",
-                    "The saved session is no longer valid. Signing in again "
-                    f"as @{usuario}...",
-                )
-                cliente.login(usuario, clave, verification_code=codigo)
-                nombre = usuario
+                # La sesion guardada ya no sirve. La app no prueba la
+                # contrasena sola: la persona pulsa «Connect» una vez.
+                self._avisar("sesion_vencida", None)
+                return
         elif usuario and clave:
             self._avisar("log", f"Signing in as @{usuario}...")
             cliente.login(usuario, clave, verification_code=codigo)
@@ -16550,6 +16549,21 @@ class App:
                     )
             if not (oculta and valor == "caducada"):
                 messagebox.showwarning("Session", texto)
+        elif tipo == "sesion_vencida":
+            self._cambiar_cuenta()
+            try:
+                if self.entrada_clave.get():
+                    self.entrada_clave.focus_set()
+            except tk.TclError:
+                pass
+            self.escribir(
+                "The saved session is no longer valid. Press «Connect» once "
+                "to sign in again."
+            )
+            self.estado(
+                "Not connected. Press «Connect» once with your password.",
+                AVISO,
+            )
         elif tipo == "error":
             self.estado("The action could not be completed.", "#a33")
             messagebox.showerror("Error", dato)

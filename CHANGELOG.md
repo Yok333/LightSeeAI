@@ -64,8 +64,10 @@ of the window.
   del borrador se muestran a su tiempo, en orden, mientras se reproduce.
 - Sesión guardada al abrir: si hay una sesión guardada, la app la usa al
   abrir ("Checking the saved session...") y no inicia sesión otra vez con la
-  contraseña, aunque «Remember password» esté activo. Solo inicia sesión con
-  la contraseña guardada si Instagram rechaza la sesión.
+  contraseña, aunque «Remember password» esté activo. Si Instagram rechaza la
+  sesión guardada, la app no prueba la contraseña sola: muestra el usuario y
+  la contraseña, y pide pulsar «Connect» una vez. Tampoco abre otra conexión
+  mientras una conexión está en curso.
 - Auto post en segundo plano: la app instalada crea una tarea de Windows
   ("LightSeeAI AutoPost") con los días y horas del auto post de la cuenta
   activa. Windows abre la app en la bandeja a esa hora aunque estuviera

@@ -65,8 +65,9 @@ First time
      press "Connect" again.
 2. The session is saved in the "datos" folder, next to the .exe. Next time
 the app opens, it connects by itself with that session: you do not type the
-password again. If Instagram rejects the old session, the app asks for the
-password again.
+password again. If Instagram rejects the old session, the app does not try
+the password by itself: it shows the username and password boxes and asks
+you to press "Connect" once.
 
 Instagram sees LightSeeAI as a Pixel 8 Pro phone. If Instagram sends you an
 email about a new session on that phone, or asks for a code, it is the app,
@@ -80,9 +81,11 @@ see the username and password boxes again.
 
 "Remember username" keeps the name for the next time. "Remember password"
 also keeps the password, and the app fills both boxes when it opens. The
-password is saved encrypted for your Windows user, in the file
-"datos/clave.bin". Another Windows user or another computer cannot read it.
-Clear the box and the password is deleted.
+app uses that password only when you press "Connect"; it does not try it by
+itself when Instagram rejects the saved session. The password is saved
+encrypted for your Windows user, in the file "datos/clave.bin". Another
+Windows user or another computer cannot read it. Clear the box and the
+password is deleted.
 
 
 First-time setup guide
@@ -425,7 +428,8 @@ as done. The app shows the failure once, in the red bar and with a Windows
 notification, and tries again every few minutes during that day until the
 photo goes out. If the internet is down when the app opens, the app tries
 the saved session again by itself. "Retry failed" tries at once, and
-"Dismiss" hides the bar. If the session expired, press "Connect".
+"Dismiss" hides the bar. If the session expired, press "Connect" once; the
+app does not try the password by itself.
 
 The line under the days says when the next auto post is, for example "Next
 auto post: Wed 16 Dec, 10:23". When the time of today arrived and the photo

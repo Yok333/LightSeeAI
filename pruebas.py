@@ -8938,7 +8938,7 @@ class PruebaExtrasApp(BaseConFalsos):
         self.assertIn(("conectado", "ana"), mensajes)
         self.assertFalse(any(t == "error" for t, _d in mensajes))
 
-    def test_sesion_caducada_inicia_sesion_con_la_clave_guardada(self):
+    def test_sesion_caducada_no_prueba_la_contrasena_sola(self):
         app = self.app
         app.cuentas = ["ana"]
         app.cuenta_activa = "ana"
@@ -8956,15 +8956,33 @@ class PruebaExtrasApp(BaseConFalsos):
         with mock.patch.object(app, "_nuevo_cliente", return_value=falso), \
              mock.patch.object(pi.threading, "Thread", HiloEnLinea):
             app.conectar(solo_sesion=True)
-        self.assertEqual(falso.ingresos, [("ana", "clave-guardada")])
-        self.assertIs(app.cliente, falso)
-        self.assertEqual(app.cuenta, "ana")
+        self.assertEqual(falso.ingresos, [])
+        self.assertEqual(falso.consultas, 1)
+        self.assertIs(app.cliente, self.cliente)
         self.assertEqual(pi.PASSWORD_FILE.read_bytes(), b"clave-guardada")
         mensajes = list(app.cola.queue)
-        self.assertIn(("conectado", "ana"), mensajes)
-        self.assertFalse(any(t == "error" for t, _d in mensajes))
+        self.assertIn(("log", "Checking the saved session..."), mensajes)
+        self.assertIn(("sesion_vencida", None), mensajes)
+        self.assertFalse(any(t in ("error", "conectado") for t, _d in mensajes))
 
-    def test_sesion_caducada_sin_clave_pide_conectar(self):
+    def test_atender_sesion_vencida_muestra_el_formulario(self):
+        app = self.app
+        app._plegar_cuenta("ana")
+        self.assertFalse(app.formulario_cuenta.winfo_manager())
+        app.entrada_clave.delete(0, "end")
+        app.entrada_clave.insert(0, "clave-guardada")
+        app._atender("sesion_vencida", None)
+        self.assertTrue(app.formulario_cuenta.winfo_manager())
+        self.assertFalse(app.fila_cuenta_conectada.winfo_manager())
+        self.assertIn(
+            "Press «Connect» once", str(app.etiqueta_estado.cget("text"))
+        )
+        self.assertIn(
+            "The saved session is no longer valid. Press «Connect» once",
+            app.registro.get("1.0", "end"),
+        )
+
+    def test_conectar_con_la_contrasena_inicia_sesion(self):
         app = self.app
         app.cuentas = ["ana"]
         app.cuenta_activa = "ana"
@@ -8972,20 +8990,25 @@ class PruebaExtrasApp(BaseConFalsos):
         app.entrada_usuario.delete(0, "end")
         app.entrada_usuario.insert(0, "ana")
         app.entrada_clave.delete(0, "end")
-        falso = FalsoClienteSesion(
-            "ana", error_sesion=pi.LoginRequired("sesion vieja")
-        )
+        app.entrada_clave.insert(0, "nueva")
+        app.var_recordar.set(True)
+        app.var_recordar_clave.set(False)
+        falso = FalsoClienteSesion("ana")
         with mock.patch.object(app, "_nuevo_cliente", return_value=falso), \
              mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            app.conectar()
+        self.assertEqual(falso.ingresos, [("ana", "nueva")])
+        self.assertIs(app.cliente, falso)
+        self.assertEqual(app.cuenta, "ana")
+        self.assertIn(("conectado", "ana"), list(app.cola.queue))
+
+    def test_conectar_ocupado_no_abre_otra_conexion(self):
+        app = self.app
+        app.ocupado = True
+        with mock.patch.object(app, "_en_hilo") as hilo:
+            app.conectar()
             app.conectar(solo_sesion=True)
-        self.assertEqual(falso.ingresos, [])
-        self.assertIs(app.cliente, self.cliente)
-        mensajes = list(app.cola.queue)
-        self.assertIn(
-            ("error",
-             "The saved session is no longer valid. Press «Connect» again."),
-            mensajes,
-        )
+        hilo.assert_not_called()
 
     def test_conectar_otra_cuenta_recarga_sus_datos(self):
         app = self.app

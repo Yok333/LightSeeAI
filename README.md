@@ -119,7 +119,9 @@ new programs that few people have downloaded yet.
   name. Drag photos from Windows and drop them on the list or on the
   preview to add them, or drop a whole folder.
 - The account folds to one line, "Connected as @user", with a "Change
-  account" button, when the session is ready.
+  account" button, when the session is ready. When the app opens, it uses
+  the saved session. If Instagram rejects it, press "Connect" once: the app
+  does not try the password by itself.
 - The "Publish" button stays at the bottom of the right column, always in
   view, without scrolling.
 - Export the finished photos: press "Export JPG…" at the bottom of
@@ -415,10 +417,12 @@ Instagram sees LightSeeAI as an Android phone (a Pixel 8 Pro). If Instagram
 sends you an email about a new session on that phone, or asks for a code, it is
 the app, not another person. LightSeeAI saves the phone profile in
 `datos/dispositivo.json` and uses it again when you connect, so Instagram does
-not see a new phone each time the session expires. If the session expires
-while the app is in the tray, Windows shows a notification and, when you open
-the window, LightSeeAI goes to the account block and guides you to press
-**Connect** again.
+not see a new phone each time the session expires. LightSeeAI uses the saved
+session when the app opens and never signs in again with your password by
+itself: if Instagram rejects the saved session, press **Connect** once. If
+the session expires while the app is in the tray, Windows shows a
+notification and, when you open the window, LightSeeAI goes to the account
+block and guides you to press **Connect** again.
 
 ## Build it yourself
 
