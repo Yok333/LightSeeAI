@@ -3074,6 +3074,10 @@ class BaseConFalsos(BaseConApp):
         self.foto = ""
         self._parches = [
             mock.patch.object(app, "_en_hilo", new=app._ejecutar),
+            # En las pruebas no se descarga ffmpeg de internet ni se usa el
+            # ffmpeg del sistema: las funciones de video estan simuladas.
+            mock.patch.object(pi, "disponible", return_value=True),
+            mock.patch.object(app, "_descargar_ffmpeg", new=lambda: None),
             mock.patch.object(app, "_avisar_fallo",
                               new=lambda texto: self.avisos.append(texto)),
             mock.patch.object(app, "_sonar", new=lambda: None),
@@ -8270,7 +8274,12 @@ class PruebaExtrasApp(BaseConFalsos):
             )
         )
         evento_campo = SimpleNamespace(widget=campo)
-        evento = SimpleNamespace(widget=None)
+        libre = SimpleNamespace(
+            winfo_toplevel=lambda: SimpleNamespace(
+                focus_get=lambda: None
+            )
+        )
+        evento = SimpleNamespace(widget=libre)
         with mock.patch.object(
             pi, "datos_video", return_value={"duracion": 10.0, "audio": True}
         ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
