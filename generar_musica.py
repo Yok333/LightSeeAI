@@ -2,14 +2,15 @@
 """Genera las pistas de música libre de LightSeeAI.
 
 Las pistas son originales, hechas con este script, y se pueden usar gratis
-en los posts. Usa ffmpeg solo para pasar de WAV a M4A (AAC 96 kbps).
+en los posts. Usa ffmpeg para dejar todas al mismo volumen (EBU R128,
+-14 LUFS) y pasar de WAV a M4A (AAC 96 kbps).
 
 Uso: python generar_musica.py
 Crea assets/musica/*.m4a
 """
+import json
 import math
 import random
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,11 @@ import wave
 from array import array
 from pathlib import Path
 
+from reels import ffmpeg as hallar_ffmpeg
+
 SR = 44100
+LUFS = -14.0
+PICO_DB = -1.5
 RAIZ = Path(__file__).resolve().parent
 SALIDA = RAIZ / "assets" / "musica"
 TABLA = 4096
@@ -243,13 +248,26 @@ def hacer_pista(nombre, bpm, acordes, semilla=1, voz_pad="suave",
     return pista
 
 
+def _medir_loudnorm(wav, ffmpeg):
+    """Datos de sonoridad y pico que mide ffmpeg sobre el WAV."""
+    orden = [
+        ffmpeg, "-hide_banner", "-nostats", "-i", str(wav),
+        "-af", "loudnorm=print_format=json", "-f", "null", "-",
+    ]
+    salida = subprocess.run(
+        orden, capture_output=True, text=True, check=True
+    ).stderr
+    return json.loads(salida[salida.rindex("{"):salida.rindex("}") + 1])
+
+
 def guardar_m4a(pista, destino, ffmpeg):
     pico = max(
         max(abs(v) for v in pista.izq), max(abs(v) for v in pista.der), 0.001
     )
     escala = 0.88 / pico
     n = pista.n
-    fundido_ini = int(0.004 * SR)
+    # 25 ms de subida: el AAC no chilla al empezar y el bucle no chasquea.
+    fundido_ini = int(0.025 * SR)
     fundido_fin = int(0.02 * SR)
     datos = array("h")
     for k in range(n):
@@ -269,10 +287,20 @@ def guardar_m4a(pista, destino, ffmpeg):
         wav.setframerate(SR)
         wav.writeframes(datos.tobytes())
     try:
+        datos = _medir_loudnorm(temporal, ffmpeg)
+        filtro = (
+            f"loudnorm=I={LUFS}:TP={PICO_DB}:LRA=7:"
+            f"measured_I={datos['input_i']}:"
+            f"measured_TP={datos['input_tp']}:"
+            f"measured_LRA={datos['input_lra']}:"
+            f"measured_thresh={datos['input_thresh']}:"
+            f"offset={datos['target_offset']}:linear=true"
+        )
         orden = [
             ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i",
-            str(temporal), "-c:a", "aac", "-b:a", "96k", "-movflags",
-            "+faststart", str(destino),
+            str(temporal), "-af", filtro, "-ar", "44100",
+            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
+            str(destino),
         ]
         subprocess.run(orden, check=True)
     finally:
@@ -280,7 +308,7 @@ def guardar_m4a(pista, destino, ffmpeg):
 
 
 def main():
-    ffmpeg = shutil.which("ffmpeg") or ""
+    ffmpeg = hallar_ffmpeg()
     if not ffmpeg:
         print("Falta ffmpeg para pasar las pistas a M4A.")
         return 1

@@ -37,8 +37,11 @@ MUSICAS = (
     ("Tiny Steps", "tiny_steps.m4a"),
 )
 SEGUNDOS_FOTO_REEL = 3.0
+# Music and video sound levels in the mix. The limiter keeps their sum
+# below 0 dBFS when the video already has sound.
 VOLUMEN_MUSICA = 1.0
-VOLUMEN_ORIGINAL = 0.35
+VOLUMEN_ORIGINAL = 0.5
+LIMITE_MEZCLA = 0.84
 
 
 def es_video(ruta):
@@ -102,11 +105,12 @@ def _fondo_rgb(fondo):
     return color, rgb
 
 
-def _fade_salida(total):
-    """afade filter that lowers the music at the end, or ""."""
+def _fades(total):
+    """Fade in the music (avoids AAC start peaks) and out at the end."""
+    filtro = "afade=t=in:st=0:d=0.03"
     if total and total > 2.0:
-        return f"afade=t=out:st={max(0.0, total - 1.5):.3f}:d=1.5"
-    return ""
+        filtro += f",afade=t=out:st={max(0.0, total - 1.5):.3f}:d=1.5"
+    return filtro
 
 
 def _nuevo_mp4(carpeta, base):
@@ -314,16 +318,16 @@ def fotograma(ruta, segundo=0.0):
 
 def _filtro_audio(con_audio, idx_video, idx_musica, total=0.0):
     """Audio filter: free music, mixed with the video sound if it has one."""
-    fade = _fade_salida(total)
-    fade = f",{fade}" if fade else ""
+    musica = f"volume={VOLUMEN_MUSICA:g},{_fades(total)}"
     if con_audio:
         return (
             f"[{idx_video}:a]volume={VOLUMEN_ORIGINAL:g}[orig];"
-            f"[{idx_musica}:a]volume={VOLUMEN_MUSICA:g}{fade}[mus];"
+            f"[{idx_musica}:a]{musica}[mus];"
             "[orig][mus]amix=inputs=2:duration=longest:"
-            "dropout_transition=0[a]"
+            "dropout_transition=0:normalize=0,"
+            f"alimiter=limit={LIMITE_MEZCLA:g}:level=false[a]"
         )
-    return f"[{idx_musica}:a]volume={VOLUMEN_MUSICA:g}{fade}[a]"
+    return f"[{idx_musica}:a]{musica}[a]"
 
 
 def _leer_todo(flujo, tamano):
@@ -650,10 +654,10 @@ def preparar_reel_fotos(imagenes, carpeta, musica="", fondo="#000000",
             "-map", "0:v",
         ]
         if ruta_mus:
-            orden += ["-map", "1:a", "-c:a", "aac", "-b:a", "128k"]
-            fade = _fade_salida(total)
-            if fade:
-                orden += ["-af", fade]
+            orden += [
+                "-map", "1:a", "-af", _fades(total),
+                "-c:a", "aac", "-b:a", "128k",
+            ]
         orden += [
             "-t", f"{total:.3f}",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",

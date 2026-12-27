@@ -147,9 +147,9 @@ All of these extra tools are free and live inside the app:
   ffmpeg yourself or put it on the PATH.
 - Free music: the "Music" list in Publish has five original tracks made for
   LightSeeAI (Sunny Walk, Calm Sea, City Lights, Golden Hour and Tiny
-  Steps). Choose one for a video and it becomes the sound of the Reel; the
-  original sound of the video stays at 35 % and the music fades out at the
-  end. The same list works for photos: choose "Reel: all photos in one
+  Steps). All five play at the same volume. Choose one for a video and it
+  becomes the sound of the Reel; the original sound of the video stays at
+  50 % and the music fades in at the start and out at the end. The same list works for photos: choose "Reel: all photos in one
   video" in Publish and the app joins the photos with their border, frame,
   signature and edit in one vertical Reel (3 seconds each) with that music.
 

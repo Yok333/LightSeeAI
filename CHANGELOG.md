@@ -43,8 +43,9 @@ of the window.
   en "datos/bin".
 - Música libre: "Music" en Publish tiene cinco pistas originales hechas
   para LightSeeAI (Sunny Walk, Calm Sea, City Lights, Golden Hour y Tiny
-  Steps). En un video, la pista es el sonido del Reel: se mezcla con el sonido
-  original (al 35 %) y baja al final. La misma música sirve para fotos con
+  Steps). Las cinco suenan al mismo volumen (-14 LUFS, sin picos que
+  recorten). En un video, la pista es el sonido del Reel: se mezcla con el
+  sonido original (al 50 %, sin bajar la música) y baja al final. La misma música sirve para fotos con
   "Reel: all photos in one video" en Publish: une las fotos con su marco,
   firma y edición en un Reel vertical (3 s cada foto, hasta 30 fotos) con
   esa música. Las pistas están en "assets/musica" y se pueden usar gratis.

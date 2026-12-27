@@ -107,7 +107,8 @@ new programs that few people have downloaded yet.
   the cut start; "Video cut (seconds)" cuts the start and the end;
   "Download ffmpeg" in the window gets the free video tool when it is
   missing), five free original music tracks for videos ("Music" in
-  Publish, mixed with the video sound and with a fade out) and "Reel: all
+  Publish, all at the same volume, mixed with the video sound at 50 %
+  and with a fade out) and "Reel: all
   photos in one video", which joins the photos in one vertical Reel with
   that music. The calendar shows pins and the state of each day; drag a
   pin to move it, or hold Ctrl to copy it.
