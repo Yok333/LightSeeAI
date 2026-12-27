@@ -4288,7 +4288,7 @@ class App:
         self._id_auto = raiz.after(15000, self._revisar_auto)
         self._id_copia = raiz.after(8000, self._revisar_copia_automatica)
         if SESSION_FILE.exists():
-            raiz.after(900, self.conectar)
+            raiz.after(900, lambda: self.conectar(solo_sesion=True))
         raiz.after(2500, self._revisar_version)
         self._escuchar_mostrar()
 
@@ -7981,7 +7981,7 @@ class App:
         self.escribir(f"Account changed to @{usuario}.")
         if SESSION_FILE.exists():
             self.estado(f"Checking the saved session of @{usuario}...", "#555")
-            self.conectar()
+            self.conectar(solo_sesion=True)
         else:
             self.estado(
                 f"Type the password of @{usuario} and press «Connect».", AVISO
@@ -14822,9 +14822,11 @@ class App:
         self.formulario_cuenta.pack(fill="x")
         self.entrada_usuario.focus_set()
 
-    def conectar(self, codigo=""):
+    def conectar(self, codigo="", solo_sesion=False):
         usuario = self.entrada_usuario.get().strip()
         clave = self.entrada_clave.get()
+        if solo_sesion and not SESSION_FILE.exists():
+            solo_sesion = False
         if not usuario and not SESSION_FILE.exists():
             messagebox.showinfo(
                 "Missing account", "Type your Instagram username and password."
@@ -14832,35 +14834,55 @@ class App:
             return
         if not usuario and SESSION_FILE.exists():
             usuario = ""
-        if usuario and not clave and usuario != self.cuenta_activa:
+        if (not solo_sesion and usuario and not clave
+                and usuario != self.cuenta_activa):
             messagebox.showinfo(
                 "Missing password",
                 f"Type the password of @{usuario} to connect that account.",
                 parent=self.raiz,
             )
             return
-        if (usuario and clave and self.cuenta_activa
-                and usuario != self.cuenta_activa):
+        if (usuario and self.cuenta_activa and usuario != self.cuenta_activa
+                and (solo_sesion or clave)):
             # Otra cuenta: guarda la actual antes de tocar sus archivos.
             self._guardar_cuenta_actual()
 
         self._poner_ocupado(True, "Connecting to Instagram...")
-        self._en_hilo(lambda: self._tarea_conectar(usuario, clave, codigo))
+        self._en_hilo(
+            lambda: self._tarea_conectar(usuario, clave, codigo, solo_sesion)
+        )
 
-    def _tarea_conectar(self, usuario, clave, codigo):
+    def _tarea_conectar(self, usuario, clave, codigo, solo_sesion=False):
         try:
-            self._conectar_con(usuario, clave, codigo)
+            self._conectar_con(usuario, clave, codigo, solo_sesion)
         except _ERROR_CONEXION_IG as error:
             if self._transporte_simple:
                 raise error
             self._transporte_simple = True
             self._avisar("log", "Retrying the connection the simple way...")
-            self._conectar_con(usuario, clave, codigo)
+            self._conectar_con(usuario, clave, codigo, solo_sesion)
 
-    def _conectar_con(self, usuario, clave, codigo):
+    def _conectar_con(self, usuario, clave, codigo, solo_sesion=False):
         cliente = self._nuevo_cliente()
         nombre = usuario
-        if usuario and clave:
+        if solo_sesion and SESSION_FILE.exists():
+            # Al abrir la app se usa la sesion guardada: no se inicia sesion
+            # otra vez con la contrasena.
+            self._avisar("log", "Checking the saved session...")
+            try:
+                nombre = cliente.account_info().username
+            except LoginRequired:
+                if not (usuario and clave):
+                    raise
+                # La sesion ya no sirve: ahora si, inicia sesion con la clave.
+                self._avisar(
+                    "log",
+                    "The saved session is no longer valid. Signing in again "
+                    f"as @{usuario}...",
+                )
+                cliente.login(usuario, clave, verification_code=codigo)
+                nombre = usuario
+        elif usuario and clave:
             self._avisar("log", f"Signing in as @{usuario}...")
             cliente.login(usuario, clave, verification_code=codigo)
             self._avisar(
@@ -14874,20 +14896,21 @@ class App:
 
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         cliente.dump_settings(SESSION_FILE)
-        if usuario and self.var_recordar.get():
-            USER_FILE.write_text(usuario, encoding="utf-8")
-        elif usuario:
+        guardada = nombre if solo_sesion else usuario
+        if guardada and self.var_recordar.get():
+            USER_FILE.write_text(guardada, encoding="utf-8")
+        elif guardada:
             USER_FILE.unlink(missing_ok=True)
 
-        if usuario:
+        if usuario and not solo_sesion:
             if clave and self.var_recordar.get() and self.var_recordar_clave.get():
                 self._guardar_clave(clave)
             else:
                 PASSWORD_FILE.unlink(missing_ok=True)
 
-        if usuario and usuario != self.cuenta_activa:
+        if guardada and guardada != self.cuenta_activa:
             # Cuenta nueva o ya guardada: sus fotos, textos y cola mandan.
-            self._materializar_cuenta(usuario, conservar_sesion=True)
+            self._materializar_cuenta(guardada, conservar_sesion=True)
         self.cliente = cliente
         self.cuenta = getattr(cliente, "username", "") or nombre
         self._avisar("conectado", self.cuenta)

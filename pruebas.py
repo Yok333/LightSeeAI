@@ -2903,6 +2903,38 @@ class FalsoClienteInstagram:
         return {}
 
 
+class FalsoClienteSesion:
+    """Cliente de Instagram falso para probar la sesion guardada sin red."""
+
+    def __init__(self, usuario="ana", error_sesion=None, error_login=None):
+        self.username = ""
+        self.usuario = usuario
+        self.error_sesion = error_sesion
+        self.error_login = error_login
+        self.consultas = 0
+        self.ingresos = []
+        self.guardadas = 0
+
+    def account_info(self):
+        self.consultas += 1
+        if self.error_sesion is not None:
+            raise self.error_sesion
+        return SimpleNamespace(username=self.usuario)
+
+    def login(self, usuario, clave, verification_code=""):
+        self.ingresos.append((usuario, clave))
+        if self.error_login is not None:
+            raise self.error_login
+        self.username = usuario
+        return True
+
+    def dump_settings(self, ruta):
+        Path(ruta).write_text(
+            '{"authorization_data": {"ds_user_id": "1"}}', encoding="utf-8"
+        )
+        self.guardadas += 1
+
+
 class HiloEnLinea:
     """Hilo falso para las pruebas: corre la tarea al momento."""
 
@@ -8822,7 +8854,7 @@ class PruebaExtrasApp(BaseConFalsos):
         self.assertIn("@bea", app.registro.get("1.0", "end"))
         with mock.patch.object(app, "conectar") as conectar:
             app.cambiar_cuenta_a("ana")
-        conectar.assert_called_once()
+        conectar.assert_called_once_with(solo_sesion=True)
         self.assertEqual(app.cuenta_activa, "ana")
         self.assertIn(app._clave_ruta("C:/x/ana.jpg"), app.publicadas)
         self.assertTrue(pi.SESSION_FILE.exists())
@@ -8877,6 +8909,82 @@ class PruebaExtrasApp(BaseConFalsos):
         self.assertTrue(
             any(d[0] == "showinfo" and "password of @bea" in str(d[1])
                 for d in self.dialogos)
+        )
+
+    def test_abrir_usa_la_sesion_guardada_sin_contrasena(self):
+        app = self.app
+        app.cuentas = ["ana"]
+        app.cuenta_activa = "ana"
+        pi.SESSION_FILE.write_text("{}", encoding="utf-8")
+        app.entrada_usuario.delete(0, "end")
+        app.entrada_usuario.insert(0, "ana")
+        app.entrada_clave.delete(0, "end")
+        app.entrada_clave.insert(0, "clave-guardada")
+        app.var_recordar_clave.set(True)
+        app.var_recordar.set(True)
+        pi.PASSWORD_FILE.write_bytes(b"clave-guardada")
+        falso = FalsoClienteSesion("ana")
+        with mock.patch.object(app, "_nuevo_cliente", return_value=falso), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            app.conectar(solo_sesion=True)
+        self.assertEqual(falso.ingresos, [])
+        self.assertEqual(falso.consultas, 1)
+        self.assertIs(app.cliente, falso)
+        self.assertEqual(app.cuenta, "ana")
+        self.assertEqual(pi.PASSWORD_FILE.read_bytes(), b"clave-guardada")
+        self.assertEqual(pi.USER_FILE.read_text(encoding="utf-8").strip(), "ana")
+        mensajes = list(app.cola.queue)
+        self.assertIn(("log", "Checking the saved session..."), mensajes)
+        self.assertIn(("conectado", "ana"), mensajes)
+        self.assertFalse(any(t == "error" for t, _d in mensajes))
+
+    def test_sesion_caducada_inicia_sesion_con_la_clave_guardada(self):
+        app = self.app
+        app.cuentas = ["ana"]
+        app.cuenta_activa = "ana"
+        pi.SESSION_FILE.write_text("{}", encoding="utf-8")
+        app.entrada_usuario.delete(0, "end")
+        app.entrada_usuario.insert(0, "ana")
+        app.entrada_clave.delete(0, "end")
+        app.entrada_clave.insert(0, "clave-guardada")
+        app.var_recordar_clave.set(True)
+        app.var_recordar.set(True)
+        pi.PASSWORD_FILE.write_bytes(b"clave-guardada")
+        falso = FalsoClienteSesion(
+            "ana", error_sesion=pi.LoginRequired("sesion vieja")
+        )
+        with mock.patch.object(app, "_nuevo_cliente", return_value=falso), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            app.conectar(solo_sesion=True)
+        self.assertEqual(falso.ingresos, [("ana", "clave-guardada")])
+        self.assertIs(app.cliente, falso)
+        self.assertEqual(app.cuenta, "ana")
+        self.assertEqual(pi.PASSWORD_FILE.read_bytes(), b"clave-guardada")
+        mensajes = list(app.cola.queue)
+        self.assertIn(("conectado", "ana"), mensajes)
+        self.assertFalse(any(t == "error" for t, _d in mensajes))
+
+    def test_sesion_caducada_sin_clave_pide_conectar(self):
+        app = self.app
+        app.cuentas = ["ana"]
+        app.cuenta_activa = "ana"
+        pi.SESSION_FILE.write_text("{}", encoding="utf-8")
+        app.entrada_usuario.delete(0, "end")
+        app.entrada_usuario.insert(0, "ana")
+        app.entrada_clave.delete(0, "end")
+        falso = FalsoClienteSesion(
+            "ana", error_sesion=pi.LoginRequired("sesion vieja")
+        )
+        with mock.patch.object(app, "_nuevo_cliente", return_value=falso), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            app.conectar(solo_sesion=True)
+        self.assertEqual(falso.ingresos, [])
+        self.assertIs(app.cliente, self.cliente)
+        mensajes = list(app.cola.queue)
+        self.assertIn(
+            ("error",
+             "The saved session is no longer valid. Press «Connect» again."),
+            mensajes,
         )
 
     def test_conectar_otra_cuenta_recarga_sus_datos(self):
