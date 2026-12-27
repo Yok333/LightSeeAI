@@ -102,9 +102,11 @@ new programs that few people have downloaded yet.
   six frame styles (Classic, Polaroid, Film, Magazine, Postcard, Gallery),
   more signature fonts, captions that learn your voice from your past posts,
   a post report with "Retry failed", collage and feed grid preview, and
-  short videos posted as Reels ("Download ffmpeg" in the window gets the
-  free video tool when it is missing). The calendar shows pins and the
-  state of each day; drag a pin to move it, or hold Ctrl to copy it.
+  short videos posted as Reels (videos use the Edit panel's rotation,
+  crop, light, colour, filters and presets, and the preview shows the frame
+  at the cut start; "Download ffmpeg" in the window gets the free video
+  tool when it is missing). The calendar shows pins and the state of each
+  day; drag a pin to move it, or hold Ctrl to copy it.
 - Add folder: put every photo of a folder in the list with one click.
 - Photo list with thumbnails: each photo shows a small picture next to its
   name. Drag photos from Windows and drop them on the list or on the

@@ -7134,6 +7134,130 @@ class PruebaExtrasLibres(unittest.TestCase):
         self.assertNotIn("style_samples", guardado)
         self.assertEqual(load_settings(archivo).style_samples, "")
 
+    def test_editar_cuadro_video_igual_que_la_foto(self):
+        imagen = Image.new("RGB", (500, 400), (120, 90, 60))
+        for x in range(500):
+            for y in range(0, 400, 20):
+                imagen.putpixel((x, y), (x % 256, y % 256, (x + y) % 256))
+        params = {
+            "giro": 90, "voltear": True, "filtro": "B&W", "zoom": 1.2,
+            "centro_x": 0.6, "centro_y": 0.4,
+            "ajustes": {"exposicion": 15, "contraste": 10},
+        }
+        foto = pi.ajustar_imagen(imagen, False, **params)
+        cuadro = pi.editar_cuadro_video(imagen, params)
+        self.assertEqual(foto.size, cuadro.size)
+        self.assertEqual(foto.tobytes(), cuadro.tobytes())
+        bn = pi.editar_cuadro_video(imagen, {"filtro": "B&W"})
+        r, g, b = bn.getpixel((100, 100))[:3]
+        self.assertLessEqual(abs(r - g) + abs(g - b), 6)
+        base = pi.editar_cuadro_video(imagen, {})
+        preset = pi.editar_cuadro_video(imagen, {"preset": "Vivid Pop"})
+        self.assertNotEqual(base.tobytes(), preset.tobytes())
+        luz = pi.editar_cuadro_video(imagen, {"ajustes": {"exposicion": 40}})
+        self.assertGreater(
+            sum(ImageStat.Stat(luz).mean), sum(ImageStat.Stat(base).mean)
+        )
+        self.assertEqual(
+            pi.editar_cuadro_video(imagen, {"giro": 90}).size, (400, 500)
+        )
+        recorte = pi.editar_cuadro_video(imagen, {"relacion": "4:5"})
+        self.assertEqual(recorte.size, (320, 400))
+        izq = pi.editar_cuadro_video(imagen, {"zoom": 2.0, "centro_x": 0.25})
+        der = pi.editar_cuadro_video(imagen, {"zoom": 2.0, "centro_x": 0.75})
+        self.assertEqual(izq.size, imagen.size)
+        self.assertNotEqual(izq.tobytes(), der.tobytes())
+        self.assertNotEqual(base.tobytes(), izq.tobytes())
+        self.assertTrue(pi.edicion_video_activa({"giro": 90}))
+        self.assertTrue(pi.edicion_video_activa({"filtro": "Sepia"}))
+        self.assertTrue(pi.edicion_video_activa({"preset": "Vivid Pop"}))
+        self.assertTrue(pi.edicion_video_activa({"ajustes": {"exposicion": 10}}))
+        self.assertTrue(pi.edicion_video_activa({"relacion": "1:1"}))
+        self.assertTrue(pi.edicion_video_activa({"zoom": 1.5}))
+        self.assertFalse(pi.edicion_video_activa({}))
+        self.assertFalse(pi.edicion_video_activa({"giro": 0, "zoom": 1.0}))
+
+    def test_fotograma_en_el_segundo_del_corte(self):
+        import reels
+        if not reels.disponible():
+            self.skipTest("ffmpeg no esta instalado")
+        video = self._tmp / "dos_colores.mp4"
+        reels._correr([
+            reels.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=red:s=160x90:r=10:d=1",
+            "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=10:d=1",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
+            "-pix_fmt", "yuv420p", str(video),
+        ])
+        self.assertTrue(video.exists())
+        rojo = reels.fotograma(video, 0.0)
+        azul = reels.fotograma(video, 1.4)
+        self.assertIsNotNone(rojo)
+        self.assertIsNotNone(azul)
+        self.assertNotEqual(rojo, azul)
+        with Image.open(rojo) as im:
+            r, g, b = im.convert("RGB").getpixel((80, 45))
+        self.assertGreater(r, 150)
+        self.assertLess(b, 110)
+        with Image.open(azul) as im:
+            r, g, b = im.convert("RGB").getpixel((80, 45))
+        self.assertGreater(b, 150)
+        self.assertLess(r, 110)
+        self.assertIsNone(reels.fotograma(video, 50.0))
+
+    def test_video_editado_sin_ffmpeg_del_sistema(self):
+        import os
+        import reels
+        programa = reels.ffmpeg()
+        if not programa:
+            self.skipTest("ffmpeg no esta instalado")
+        video = self._tmp / "muestra_editar.mp4"
+        reels._correr([
+            programa, "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=1",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-shortest", str(video),
+        ])
+        self.assertTrue(video.exists())
+        bin_vacio = self._tmp / "bin_vacio"
+        bin_vacio.mkdir()
+        entorno = {
+            "LIGHTSEEAI_FFMPEG": programa,
+            "LIGHTSEEAI_BIN": str(bin_vacio),
+            "PATH": r"C:\Windows\System32",
+        }
+        with mock.patch.dict(os.environ, entorno):
+            self.assertIsNone(shutil.which("ffmpeg"))
+            self.assertEqual(Path(reels.ffmpeg()), Path(programa))
+            reel = reels.preparar_video(
+                video, self._tmp / "reel_editado", overlay=None,
+                fondo="#ffffff", desde=0.0, hasta=1.0, giro=180,
+                cuadro=lambda imagen: pi.editar_cuadro_video(
+                    imagen, {
+                        "giro": 180, "filtro": "B&W", "zoom": 1.2,
+                        "ajustes": {"exposicion": 20},
+                    }
+                ),
+            )
+            self.assertTrue(reel.exists())
+            datos = reels.datos_video(reel)
+            self.assertEqual((datos["ancho"], datos["alto"]), (1080, 1920))
+            self.assertAlmostEqual(datos["duracion"], 1.0, delta=0.35)
+            info = reels._correr(
+                [programa, "-hide_banner", "-i", str(reel)], timeout=30
+            )
+            self.assertIn("Audio:", (info.stderr or "") + (info.stdout or ""))
+            cuadro = reels.fotograma(reel, 0.4)
+            self.assertIsNotNone(cuadro)
+            with Image.open(cuadro) as im:
+                rgb = im.convert("RGB").resize((90, 160))
+                pixeles = list(rgb.getdata())
+            gris = sum(
+                abs(r - g) + abs(g - b) for r, g, b in pixeles
+            ) / len(pixeles)
+            self.assertLess(gris, 12.0)
+
     def test_video_con_ffmpeg(self):
         import reels
         if not reels.disponible():
@@ -7405,6 +7529,122 @@ class PruebaExtrasApp(BaseConFalsos):
         self.assertEqual(app.lista_voz.size(), 1)
         self.buscar(app._ventana_voz, ttk.Button, "Close").invoke()
         self.assertIsNone(app._ventana_voz)
+
+    def test_vista_previa_de_video_usa_edicion_y_corte(self):
+        app = self.app
+        video = self.poner_foto("clip_edit.mp4")
+        self.usar_fotos(video)
+        self.elegir(0)
+        cuadro = self._tmp / "cuadro_previo.jpg"
+        Image.new("RGB", (400, 300), (120, 90, 60)).save(
+            cuadro, "JPEG", quality=95
+        )
+        app.var_borde.set(False)
+        app.var_firma.set(False)
+        app.var_video_inicio.set("0")
+        app.var_video_fin.set("0")
+        app.transformaciones[str(video)] = {
+            **pi.normalizar_edicion({}), "giro": 90, "filtro": "B&W",
+            "preset": "Warm Glow",
+        }
+        llamadas = []
+
+        def falso_fotograma(ruta, segundo=0.0):
+            llamadas.append((str(ruta), segundo))
+            return cuadro
+
+        with mock.patch.object(pi, "fotograma", side_effect=falso_fotograma), \
+                mock.patch.object(
+                    pi, "datos_video", return_value={"duracion": 10.0}
+                ), \
+                mock.patch.object(
+                    pi, "ajustar_imagen", wraps=pi.ajustar_imagen
+                ) as espia:
+            app._mostrar_vista()
+            texto = str(app.etiqueta_vista.cget("text"))
+            self.assertIn("edited", texto)
+            self.assertIn("frame preview", texto)
+            self.assertNotIn("cut", texto)
+            vista = app._vista_tam
+            self.assertIsNotNone(vista)
+            self.assertGreater(vista[1], vista[0])
+            opciones = [kw for _a, kw in espia.call_args_list]
+            self.assertTrue(any(
+                kw.get("giro") == 90 and kw.get("filtro") == "B&W"
+                and kw.get("preset") == "Warm Glow" for kw in opciones
+            ))
+            app.var_video_inicio.set("3")
+            self.assertIn((str(video), 3.0), llamadas)
+            texto = str(app.etiqueta_vista.cget("text"))
+            self.assertIn("cut 3.0 s", texto)
+            app.var_video_fin.set("5")
+            texto = str(app.etiqueta_vista.cget("text"))
+            self.assertIn("cut 3.0 s–5.0 s", texto)
+
+    def test_reel_usa_edicion_y_corte_guardados(self):
+        app = self.app
+        video = str(self.poner_foto("clip_ed.mp4"))
+        params = {
+            **pi.normalizar_edicion({}), "giro": 180, "filtro": "Noir",
+            "ajustes": {"exposicion": 20}, "preset": "Vivid Pop",
+        }
+        app._video_corte = (1.0, 2.5)
+        app._video_marco = {"tipo": "Classic", "grosor": 0, "color": "#ffffff"}
+        app._video_edicion = {video: params}
+        capturado = {}
+
+        def falso_preparar(*args, **kwargs):
+            capturado.update(kwargs)
+            capturado["args"] = args
+            destino = Path(kwargs.get("carpeta", str(self._tmp))) / "reel.mp4"
+            destino.write_bytes(b"reel")
+            return destino
+
+        with mock.patch.object(pi, "preparar_video", side_effect=falso_preparar):
+            app._preparar_video_archivo(
+                video, self._tmp, False, "", "abajo_derecha", {}
+            )
+        self.assertEqual((capturado["desde"], capturado["hasta"]), (1.0, 2.5))
+        self.assertEqual(capturado["giro"], 180)
+        self.assertTrue(callable(capturado["cuadro"]))
+        imagen = Image.new("RGB", (200, 100), (120, 90, 60))
+        self.assertEqual(
+            capturado["cuadro"](imagen).tobytes(),
+            pi.editar_cuadro_video(imagen, params).tobytes(),
+        )
+        app._video_edicion = {video: pi.normalizar_edicion({})}
+        with mock.patch.object(pi, "preparar_video", side_effect=falso_preparar):
+            app._preparar_video_archivo(
+                video, self._tmp, False, "", "abajo_derecha", {}
+            )
+        self.assertIsNone(capturado["cuadro"])
+        self.assertEqual(capturado["giro"], 0)
+
+    def test_publicar_video_guarda_edicion_y_corte(self):
+        app = self.app
+        video = self.poner_foto("clip_ed2.mp4")
+        self.usar_fotos(video)
+        app.var_video_inicio.set("1")
+        app.var_video_fin.set("2")
+        app.transformaciones[str(video)] = {
+            **pi.normalizar_edicion({}), "giro": 90, "filtro": "Sepia",
+        }
+        visto = {}
+
+        def falso_preparar(ruta, carpeta, *_args, **_kwargs):
+            visto["corte"] = app._video_corte
+            visto["edicion"] = dict(app._video_edicion)
+            destino = Path(carpeta) / "reel.mp4"
+            destino.write_bytes(b"reel")
+            return destino
+
+        with mock.patch.object(
+            app, "_preparar_video_archivo", side_effect=falso_preparar
+        ):
+            self.publicar("Video", destino="separadas")
+        self.assertEqual(visto["corte"], (1.0, 2.0))
+        self.assertEqual(visto["edicion"][str(video)]["giro"], 90)
+        self.assertEqual(visto["edicion"][str(video)]["filtro"], "Sepia")
 
     def test_video_se_publica_como_reel(self):
         app = self.app

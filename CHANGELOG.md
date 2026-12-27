@@ -32,12 +32,14 @@ of the window.
 - Collage y rejilla del feed: "Collage…" une dos o más fotos en una imagen
   de 1080 px y la añade a la lista; "Feed grid" muestra cómo queda el perfil
   en tres columnas.
-- Reels y video corto: la app abre videos .mp4, .mov, .m4v y .webm. Muestra
-  el primer cuadro en la vista previa, los publica como Reel (o historia
-  con video) en tamaño 1080 × 1920 con marco y firma, y permite cortar el
-  inicio y el fin en segundos. Usa ffmpeg; si falta, el botón "Download
-  ffmpeg" en la cabecera lo descarga (con progreso), comprueba su SHA256 y
-  lo guarda en "datos/bin".
+- Reels y video corto: la app abre videos .mp4, .mov, .m4v y .webm. Los
+  videos usan el panel de edición: giro, espejo, recorte (zoom, centro y
+  relación), luz, color, filtros, efectos y presets. La vista previa muestra
+  el cuadro del inicio del corte con esa edición y cambia al mover "Reel cut
+  (seconds)". Los publica como Reel (o historia con video) en 1080 × 1920
+  con marco, firma y audio, y permite cortar el inicio y el fin en segundos.
+  Usa ffmpeg; si falta, el botón "Download ffmpeg" en la cabecera lo
+  descarga (con progreso), comprueba su SHA256 y lo guarda en "datos/bin".
 - Auto post en segundo plano: la app instalada crea una tarea de Windows
   ("LightSeeAI AutoPost") con los días y horas del auto post de la cuenta
   activa. Windows abre la app en la bandeja a esa hora aunque estuviera

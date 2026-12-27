@@ -989,6 +989,106 @@ def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False,
     return _encuadrar(imagen, zoom, centro_x, centro_y)
 
 
+def editar_cuadro_video(imagen, parametros=None, **datos):
+    """Aplica la edicion del panel (sin marco ni borde) a un cuadro de video.
+
+    Usa el mismo giro, espejo, filtro, luz, color, efectos, preset, recorte
+    y encuadre que las fotos. Sirve para la vista previa y para el reel.
+    """
+    fuente = {}
+    if isinstance(parametros, dict):
+        fuente.update(parametros)
+    fuente.update(datos)
+    d = normalizar_edicion(fuente)
+    imagen = imagen.convert("RGB")
+    giro = int(d["giro"] or 0) % 360
+    girar = getattr(Image, "Transpose", Image)
+    if giro == 90:
+        imagen = imagen.transpose(girar.ROTATE_270)
+    elif giro == 180:
+        imagen = imagen.transpose(girar.ROTATE_180)
+    elif giro == 270:
+        imagen = imagen.transpose(girar.ROTATE_90)
+    if d["voltear"]:
+        imagen = ImageOps.mirror(imagen)
+    imagen = _enderezar(imagen, d["enderezar"])
+    imagen = _perspectiva(imagen, d["perspectiva"])
+    bn = d["bn_mezcla"]
+    filtro, fuerza_filtro, ajustes, efectos, bn_rojo, bn_azul = componer_preset(
+        d["ajustes"], d["efectos"], d["filtro"], d["preset"],
+        d["intensidad_preset"], bn.get("rojo", 0), bn.get("azul", 0),
+    )
+    imagen = aplicar_filtro(imagen, filtro, bn_rojo, bn_azul, fuerza_filtro)
+    imagen = aplicar_ajustes(
+        imagen, ajustes, mezclador=d["mezclador"], gradacion=d["gradacion"],
+        punto_color=d["punto_color"],
+    )
+    imagen = aplicar_efectos(
+        imagen, efectos, tono_sombras=d["tono_sombras"],
+        tono_luces=d["tono_luces"], duo_negro=d["duo_negro"],
+        duo_claro=d["duo_claro"], pop_color=d["pop_color"],
+        fuga_color=d["fuga_color"],
+    )
+    imagen = _suavizar_piel(imagen, d["suavizar_piel"])
+    imagen = _bokeh(imagen, d["bokeh"])
+    ratio = RELACIONES.get(str(d["relacion"] or "Original"))
+    if ratio:
+        ancho, alto = imagen.size
+        if ancho > 0 and alto > 0 and abs(ratio - ancho / float(alto)) > 1e-4:
+            if ancho / float(alto) > ratio:
+                ancho_recorte = max(2, int(round(alto * ratio)))
+                imagen = ImageOps.fit(
+                    imagen, (ancho_recorte, alto), Image.Resampling.LANCZOS
+                )
+            else:
+                alto_recorte = max(2, int(round(ancho / ratio)))
+                imagen = ImageOps.fit(
+                    imagen, (ancho, alto_recorte), Image.Resampling.LANCZOS
+                )
+    return _encuadrar(imagen, d["zoom"], d["centro_x"], d["centro_y"])
+
+
+def edicion_video_activa(parametros=None, **datos):
+    """True si el panel de edicion cambia el aspecto de un video."""
+    fuente = {}
+    if isinstance(parametros, dict):
+        fuente.update(parametros)
+    fuente.update(datos)
+    d = normalizar_edicion(fuente)
+    if d["giro"] or d["voltear"] or d["zoom"] > 1.0001:
+        return True
+    if d["enderezar"] or d["perspectiva"] or d["bokeh"] or d["suavizar_piel"]:
+        return True
+    if d["relacion"] != "Original" or d["filtro"] != "None" or d["preset"]:
+        return True
+    if any(abs(float(v or 0)) > 1e-6 for v in d["ajustes"].values()):
+        return True
+    if any(abs(float(v or 0)) > 1e-6 for v in d["efectos"].values()):
+        return True
+    if any(
+        abs(float(v or 0)) > 1e-6
+        for zona in d["mezclador"].values()
+        for v in zona.values()
+    ):
+        return True
+    if any(
+        abs(float(d["gradacion"].get("fuerza_" + zona, 0) or 0)) > 1e-6
+        for zona in ("sombras", "medios", "luces")
+    ):
+        return True
+    punto = d["punto_color"]
+    if punto.get("color") or any(
+        abs(float(punto.get(campo, 0) or 0)) > 1e-6
+        for campo in ("tono", "saturacion", "luminancia")
+    ):
+        return True
+    if d["filtro"] == "B&W" and (
+        d["bn_mezcla"].get("rojo") or d["bn_mezcla"].get("azul")
+    ):
+        return True
+    return False
+
+
 def fuente_firma(tamano, letra="Segoe UI"):
     """Devuelve la letra pedida del sistema, o la de reserva si no hay."""
     archivos = FUENTES_DISPONIBLES.get(letra) or FUENTES_DISPONIBLES["Segoe UI"]
@@ -2818,6 +2918,7 @@ class App:
         self._comentario_tanda = ""
         self._video_corte = (0.0, 0.0)
         self._video_marco = {}
+        self._video_edicion = {}
         self._voz_cache = ""
         self._calendario = {}
         self.detener = threading.Event()
@@ -4214,8 +4315,8 @@ class App:
         tk.Label(fila_video, text="0 = to the end · videos go out as Reels or Stories",
                  bg=TARJETA, fg=TEXTO_SUAVE,
                  font=(FUENTE, 8)).pack(side="left", padx=(4, 0))
-        self.var_video_inicio.trace_add("write", lambda *_: self._guardar_ajustes())
-        self.var_video_fin.trace_add("write", lambda *_: self._guardar_ajustes())
+        self.var_video_inicio.trace_add("write", lambda *_: self._cambiar_corte_video())
+        self.var_video_fin.trace_add("write", lambda *_: self._cambiar_corte_video())
 
         fila_auto = tk.Frame(accion, bg=TARJETA)
         fila_auto.pack(fill="x", pady=(10, 0))
@@ -6711,6 +6812,20 @@ class App:
             numero(self.var_video_fin.get()),
         )
 
+    def _cambiar_corte_video(self):
+        """Guarda el corte y muestra en la vista previa su cuadro de inicio."""
+        self._guardar_ajustes()
+        if getattr(self, "_cargando_ajustes", False):
+            return
+        try:
+            indice = self._indice_vista()
+        except (tk.TclError, AttributeError):
+            return
+        if indice is None or indice >= len(self.fotos):
+            return
+        if es_video(self.fotos[indice]):
+            self._mostrar_vista()
+
     # ------------------------------------------------------------ comentario
     def _comentario_post(self):
         """Primer comentario: el texto de la caja y, si se pide, los hashtags."""
@@ -7305,14 +7420,20 @@ class App:
 
     def _preparar_video_archivo(self, ruta, carpeta, borde, firma, posicion,
                                 estilo):
-        """Deja el reel listo: corte, marco, firma y tamaño vertical."""
+        """Deja el reel listo: corte, edición, marco, firma y tamaño vertical."""
         inicio, fin = getattr(self, "_video_corte", (0.0, 0.0))
         overlay, color = self._overlay_video(
             borde, firma, posicion, estilo, carpeta
         )
+        parametros = (getattr(self, "_video_edicion", {}) or {}).get(ruta) or {}
+        cuadro = None
+        giro = 0
+        if edicion_video_activa(parametros):
+            giro = int(normalizar_edicion(parametros).get("giro") or 0) % 360
+            cuadro = lambda imagen, p=parametros: editar_cuadro_video(imagen, p)
         return preparar_video(
             ruta, carpeta, overlay=overlay, fondo=color,
-            desde=inicio, hasta=fin,
+            desde=inicio, hasta=fin, cuadro=cuadro, giro=giro,
         )
 
     def _publicar_videos(self, videos, texto, borde, firma, posicion, pausa,
@@ -12597,7 +12718,7 @@ class App:
         return imagen
 
     def _mostrar_video(self, ruta, alto_vista, indice, seleccion):
-        """Vista previa de un video: su primer cuadro con marco y firma."""
+        """Vista previa de un video: cuadro del inicio del corte, ya editado."""
         try:
             sello = Path(ruta).stat().st_mtime_ns
         except OSError:
@@ -12609,8 +12730,18 @@ class App:
             datos_v = datos_video(ruta)
             self._video_datos = (ruta, sello, datos_v)
         try:
-            original = self._foto_para_vista(ruta)
-            parametros = self._parametros_borde()
+            inicio, fin = self._leer_corte_video()
+            cuadro = fotograma(ruta, inicio) if inicio > 0 else None
+            if not cuadro:
+                cuadro = fotograma(ruta)
+            if not cuadro:
+                raise OSError(
+                    "The video needs ffmpeg to show its preview and to post. "
+                    "Press «Download ffmpeg» in LightSeeAI, or install ffmpeg "
+                    "or put ffmpeg.exe on the PATH."
+                )
+            original = abrir_para_vista(cuadro)
+            parametros = self._parametros_foto(ruta)
             imagen = ajustar_imagen(
                 original, self.var_borde.get(), **parametros
             )
@@ -12638,6 +12769,13 @@ class App:
             if largo:
                 texto += f"  ·  {minutos}:{segundos:02d}"
             texto += "  ·  goes out as a Reel or Story · frame preview"
+            if inicio > 0 or (fin > 0 and fin > inicio):
+                corte = f"cut {inicio:.1f} s"
+                if fin > inicio:
+                    corte += f"–{fin:.1f} s"
+                texto += f"  ·  {corte}"
+            if edicion_video_activa(parametros):
+                texto += "  ·  edited"
             self.etiqueta_vista.configure(text=texto)
             self._pintar_histogramas(None)
         except (OSError, UnidentifiedImageError, ValueError) as error:
@@ -13612,6 +13750,10 @@ class App:
             ),
             "grosor": self._grosor_marco(),
             "color": self._color_borde(),
+        }
+        self._video_edicion = {
+            ruta: self._transformacion(ruta)
+            for ruta in fotos if es_video(ruta)
         }
         if not auto:
             self._limpiar_fallidas()

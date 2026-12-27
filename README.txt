@@ -134,13 +134,17 @@ All of these extra tools are free and live inside the app:
 - Collage and feed grid: "Collage…" joins two or more photos into one
   1080 px image and adds it to the list; "Feed grid" shows the profile in
   three columns.
-- Reels and short video: add .mp4, .mov, .m4v or .webm videos. The preview
-  shows the first frame, and the app posts them as Reels (or video stories)
-  at 1080 x 1920 with the frame and the signature. You can cut the start
-  and the end in seconds. Videos use ffmpeg, a free video tool. If it is
-  missing, the window shows "Download ffmpeg" at the top: press it and the
-  app downloads ffmpeg (about 120 MB), checks its SHA256 and keeps it in
-  "datos/bin". You can also install ffmpeg yourself or put it on the PATH.
+- Reels and short video: add .mp4, .mov, .m4v or .webm videos. Videos use
+  the Edit panel: rotation, flip, crop (zoom, centre and aspect ratio),
+  light, colour, filters, effects and presets. The preview shows the frame
+  at the cut start with that edit. The app posts them as Reels (or video
+  stories) at 1080 x 1920 with the frame, the signature and the audio. You
+  can cut the start and the end in seconds; change "Reel cut (seconds)" to
+  see the new start frame in the preview. Videos use ffmpeg, a free video
+  tool. If it is missing, the window shows "Download ffmpeg" at the top:
+  press it and the app downloads ffmpeg (about 120 MB), checks its SHA256
+  and keeps it in "datos/bin". You can also install ffmpeg yourself or put
+  it on the PATH.
 
 
 The steps of the window
