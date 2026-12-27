@@ -1440,6 +1440,7 @@ class BaseConApp(unittest.TestCase):
         "BORRADOR_FILE", "ESTILOS_FILE", "TEXTOS_FILE", "ACTIVIDAD_FILE",
         "ENTRADA_FILE", "ERROR_LOG_FILE", "CUENTAS_FILE", "CUENTAS_DIR",
         "CALENDARIO_FILE", "HISTORIAL_POSTS_FILE", "VOZ_FILE", "COLLAGES_DIR",
+        "TAREAS_AUTO_FILE",
     )
 
     @classmethod
@@ -7157,6 +7158,158 @@ class PruebaExtrasLibres(unittest.TestCase):
         self.assertIsNotNone(pi.miniatura_foto(video))
 
 
+    def test_calendario_mover_copiar_y_ordenar_pines(self):
+        import extras
+        datos = {
+            "2026-12-28": ["a.jpg", "b.jpg"],
+            "2026-12-29": ["c.jpg"],
+        }
+        nuevo, movido = extras.mover_pin_calendario(datos, "2026-12-28", 0, "2026-12-29")
+        self.assertTrue(movido)
+        self.assertEqual(nuevo["2026-12-29"], ["c.jpg", "a.jpg"])
+        self.assertEqual(nuevo["2026-12-28"], ["b.jpg"])
+        self.assertEqual(datos["2026-12-28"], ["a.jpg", "b.jpg"])
+        nuevo, movido = extras.mover_pin_calendario(nuevo, "2026-12-29", 1, "2026-12-29", antes_de=0)
+        self.assertTrue(movido)
+        self.assertEqual(nuevo["2026-12-29"], ["a.jpg", "c.jpg"])
+        nuevo, movido = extras.mover_pin_calendario(nuevo, "2026-12-29", 0, "2026-12-28", copiar=True)
+        self.assertTrue(movido)
+        self.assertEqual(nuevo["2026-12-28"], ["b.jpg", "a.jpg"])
+        self.assertEqual(nuevo["2026-12-29"], ["a.jpg", "c.jpg"])
+        _, repetido = extras.mover_pin_calendario(nuevo, "2026-12-28", 1, "2026-12-29", copiar=True)
+        self.assertFalse(repetido)
+        nuevo, movido = extras.mover_pin_calendario(nuevo, "2026-12-28", 1, "2027-01-02")
+        self.assertTrue(movido)
+        self.assertEqual(nuevo["2026-12-28"], ["b.jpg"])
+        _, malo = extras.mover_pin_calendario(nuevo, "2026-12-28", 9, "2027-01-02")
+        self.assertFalse(malo)
+        self.assertEqual(extras.mover_pin_calendario({}, "2026-12-28", 0, "2026-12-29"), ({}, False))
+
+    def test_estado_posts_por_dia(self):
+        import extras
+        posts = [
+            {"fecha": "2026-12-24 10:00:00", "ok": True},
+            {"fecha": "2026-12-24 11:00:00", "ok": False},
+            {"fecha": "2026-12-25 11:00:00", "ok": False},
+            {"fecha": "raro", "ok": True},
+            "no es un dict",
+        ]
+        self.assertEqual(
+            extras.estado_posts_por_dia(posts),
+            {"2026-12-24": "ok", "2026-12-25": "fallo"},
+        )
+        self.assertEqual(extras.estado_posts_por_dia([]), {})
+
+    def test_ffmpeg_se_descarga_y_comprueba(self):
+        import hashlib
+        import http.server
+        import threading
+        import zipfile
+        import reels
+        servidor_dir = self._tmp / "srv"
+        servidor_dir.mkdir()
+        paquete = servidor_dir / "ffmpeg.zip"
+        with zipfile.ZipFile(paquete, "w") as zipfile_abierto:
+            zipfile_abierto.writestr("ffmpeg-test/bin/ffmpeg.exe", b"MZ-ffmpeg-falso")
+        sha = hashlib.sha256(paquete.read_bytes()).hexdigest()
+        (servidor_dir / "ffmpeg.zip.sha256").write_text(
+            sha + "  ffmpeg.zip\n", encoding="utf-8"
+        )
+
+        class Manejador(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+        import functools
+        manejador = functools.partial(Manejador, directory=str(servidor_dir))
+        servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), manejador)
+        hilo = threading.Thread(target=servidor.serve_forever, daemon=True)
+        hilo.start()
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        url = f"http://127.0.0.1:{servidor.server_address[1]}/ffmpeg.zip"
+        avance = []
+        destino = self._tmp / "bin"
+        ruta = reels.instalar_ffmpeg(
+            carpeta=destino, url_zip=url, progreso=avance.append
+        )
+        self.assertEqual(Path(ruta), destino / "ffmpeg.exe")
+        self.assertEqual(Path(ruta).read_bytes(), b"MZ-ffmpeg-falso")
+        self.assertTrue(avance)
+        self.assertEqual(avance[-1], 100)
+        (servidor_dir / "ffmpeg.zip.sha256").write_text("0" * 64, encoding="utf-8")
+        malo = self._tmp / "bin_malo"
+        with self.assertRaises(RuntimeError):
+            reels.instalar_ffmpeg(carpeta=malo, url_zip=url)
+        self.assertFalse((malo / "ffmpeg.exe").exists())
+
+    def test_tarea_auto_xml_y_sincronizar(self):
+        from types import SimpleNamespace
+        from datetime import datetime
+        archivo = self._tmp / "tareas_auto.json"
+        xml_leido = []
+        llamadas = []
+
+        def correr(orden, **kwargs):
+            llamadas.append(list(orden))
+            if "/XML" in orden:
+                ruta = Path(orden[orden.index("/XML") + 1])
+                xml_leido.append(ruta.read_bytes().decode("utf-16"))
+            return SimpleNamespace(returncode=0)
+
+        ejecutable = ("C:/app/LightSeeAI.exe", "--tray")
+        ahora = datetime(2026, 12, 27, 10, 0)
+        self.assertTrue(pi.sincronizar_tarea_auto(
+            "ana", [(9, None), (14, 30)], [0, 2], ahora=ahora,
+            archivo=archivo, correr=correr, ejecutable=ejecutable,
+        ))
+        self.assertEqual(len(llamadas), 1)
+        self.assertEqual(llamadas[0][:3], ["schtasks", "/Create", "/TN"])
+        self.assertIn("LightSeeAI AutoPost ana", llamadas[0])
+        xml = xml_leido[0]
+        self.assertEqual(xml.count("<CalendarTrigger>"), 2)
+        self.assertIn("<Monday/><Wednesday/>", xml)
+        self.assertIn("T09:00:00", xml)
+        self.assertIn("T14:30:00", xml)
+        self.assertIn("<StartWhenAvailable>true</StartWhenAvailable>", xml)
+        self.assertIn("<Command>C:/app/LightSeeAI.exe</Command>", xml)
+        self.assertIn("<Arguments>--tray</Arguments>", xml)
+        self.assertEqual(pi._leer_tarea_auto(archivo)["nombre"], "LightSeeAI AutoPost ana")
+        self.assertTrue(pi.sincronizar_tarea_auto(
+            "ana", [(9, None), (14, 30)], [0, 2], ahora=ahora,
+            archivo=archivo, correr=correr, ejecutable=ejecutable,
+        ))
+        self.assertEqual(len(llamadas), 1)
+        self.assertTrue(pi.sincronizar_tarea_auto(
+            "ana", [(9, None)], [0, 2], ahora=ahora,
+            archivo=archivo, correr=correr, ejecutable=ejecutable,
+        ))
+        self.assertEqual(len(llamadas), 2)
+        self.assertTrue(pi.sincronizar_tarea_auto(
+            "bea", [(9, None)], [0, 2], ahora=ahora,
+            archivo=archivo, correr=correr, ejecutable=ejecutable,
+        ))
+        self.assertIn("/Delete", llamadas[2])
+        self.assertIn("LightSeeAI AutoPost ana", llamadas[2])
+        self.assertIn("LightSeeAI AutoPost bea", llamadas[3])
+        self.assertTrue(pi.sincronizar_tarea_auto(
+            "bea", [], [], ahora=ahora, archivo=archivo, correr=correr,
+            ejecutable=ejecutable,
+        ))
+        self.assertIn("/Delete", llamadas[-1])
+        self.assertEqual(pi._leer_tarea_auto(archivo), {})
+        fallo = lambda orden, **kwargs: SimpleNamespace(returncode=1)
+        self.assertFalse(pi.sincronizar_tarea_auto(
+            "ana", [(9, None)], [0], ahora=ahora, archivo=archivo,
+            correr=fallo, ejecutable=ejecutable,
+        ))
+        self.assertEqual(pi._leer_tarea_auto(archivo), {})
+        self.assertEqual(pi.xml_tarea_auto([], [0], "a.exe", "--tray"), "")
+        self.assertEqual(pi.xml_tarea_auto([(9, None)], [], "a.exe", "--tray"), "")
+        self.assertEqual(pi._nombre_tarea_auto("a/b c"), "LightSeeAI AutoPost a_b_c")
+        self.assertEqual(pi._nombre_tarea_auto(""), "LightSeeAI AutoPost default")
+
+
 class PruebaExtrasApp(BaseConFalsos):
     """Extras gratis en la ventana: marcos, comentario, informe, voz, video, calendario, cuentas y collage."""
 
@@ -7310,6 +7463,188 @@ class PruebaExtrasApp(BaseConFalsos):
         self.assertEqual(pi.leer_calendario(pi.CALENDARIO_FILE), {})
         app._cerrar_calendario()
         self.assertIsNone(app._ventana_calendario)
+
+    def test_calendario_arrastra_varias_fotos_y_mueve_pines(self):
+        app = self.app
+        carpeta = self.carpeta_nueva("arr_cal")
+        app.var_carpeta.set(str(carpeta))
+        a = self.crear_foto(f"{carpeta.name}/arr1.jpg")
+        b = self.crear_foto(f"{carpeta.name}/arr2.jpg")
+        self.usar_fotos(a, b)
+        app.abrir_calendario()
+        self.assertIsNotNone(app._ventana_calendario)
+        self.assertTrue(app._ventana_calendario.bind("<ButtonRelease-1>"))
+        app.lista.selection_set((str(a), str(b)))
+        evento = SimpleNamespace(y=10, x_root=1, y_root=1)
+        with mock.patch.object(app.lista, "identify_row", return_value=str(a)):
+            app._empezar_arrastre_cal(evento)
+        self.assertEqual(app._arrastre_indices, [0, 1])
+        celda = app._celdas_calendario["2026-12-29"]
+        with mock.patch.object(app.raiz, "winfo_containing", return_value=celda):
+            app._soltar_en_calendario(SimpleNamespace(x_root=5, y_root=5, state=0))
+        self.assertEqual(
+            pi.leer_calendario(pi.CALENDARIO_FILE)["2026-12-29"],
+            ["arr1.jpg", "arr2.jpg"],
+        )
+        celda = app._celdas_calendario["2026-12-29"]
+        pines = [w for w in self.hijos(celda) if getattr(w, "pin_cal", None)]
+        self.assertEqual([w.pin_cal for w in pines], [("2026-12-29", 0), ("2026-12-29", 1)])
+        app._empezar_arrastre_pin(SimpleNamespace(widget=pines[1]))
+        with mock.patch.object(app.raiz, "winfo_containing", return_value=pines[0]):
+            app._soltar_en_calendario(SimpleNamespace(x_root=5, y_root=5, state=0))
+        self.assertEqual(
+            pi.leer_calendario(pi.CALENDARIO_FILE)["2026-12-29"],
+            ["arr2.jpg", "arr1.jpg"],
+        )
+        celda = app._celdas_calendario["2026-12-29"]
+        pines = [w for w in self.hijos(celda) if getattr(w, "pin_cal", None)]
+        app._empezar_arrastre_pin(SimpleNamespace(widget=pines[0]))
+        celda28 = app._celdas_calendario["2026-12-28"]
+        with mock.patch.object(app.raiz, "winfo_containing", return_value=celda28):
+            app._soltar_en_calendario(SimpleNamespace(x_root=5, y_root=5, state=0))
+        datos = pi.leer_calendario(pi.CALENDARIO_FILE)
+        self.assertEqual(datos["2026-12-28"], ["arr2.jpg"])
+        self.assertEqual(datos["2026-12-29"], ["arr1.jpg"])
+        celda28 = app._celdas_calendario["2026-12-28"]
+        pines28 = [w for w in self.hijos(celda28) if getattr(w, "pin_cal", None)]
+        app._empezar_arrastre_pin(SimpleNamespace(widget=pines28[0]))
+        celda29 = app._celdas_calendario["2026-12-29"]
+        with mock.patch.object(app.raiz, "winfo_containing", return_value=celda29):
+            app._soltar_en_calendario(SimpleNamespace(x_root=5, y_root=5, state=0x0004))
+        datos = pi.leer_calendario(pi.CALENDARIO_FILE)
+        self.assertEqual(datos["2026-12-28"], ["arr2.jpg"])
+        self.assertEqual(datos["2026-12-29"], ["arr1.jpg", "arr2.jpg"])
+        self.assertIn("copied from 2026-12-28 to 2026-12-29", app.registro.get("1.0", "end"))
+        app._cerrar_calendario()
+
+    def test_calendario_estado_publicado_fallido_y_limpiar_mes(self):
+        app = self.app
+        carpeta = self.carpeta_nueva("est_cal")
+        app.var_carpeta.set(str(carpeta))
+        foto = self.crear_foto(f"{carpeta.name}/est.jpg")
+        self.usar_fotos(foto)
+        pi.anotar_post(pi.HISTORIAL_POSTS_FILE, {
+            "fecha": "2026-12-24 10:00:00", "ok": True, "fotos": ["x.jpg"],
+            "destino": "Photo", "codigo": "X",
+        })
+        pi.anotar_post(pi.HISTORIAL_POSTS_FILE, {
+            "fecha": "2026-12-25 11:00:00", "ok": False, "fotos": ["y.jpg"],
+            "destino": "Photo", "motivo": "No internet",
+        })
+        app._asignar_fotos_a_dia("2026-12-24", [str(foto)])
+        app._asignar_fotos_a_dia("2027-01-05", [str(foto)])
+        app.abrir_calendario()
+        self.assertEqual(app._estados_posts_cal.get("2026-12-24"), "ok")
+        self.assertEqual(app._estados_posts_cal.get("2026-12-25"), "fallo")
+        self.assertIn("✓ Posted", app._texto_dia_cal(self.reloj.date().replace(day=24)))
+        self.assertIn("✗ Failed", app._texto_dia_cal(self.reloj.date().replace(day=25)))
+        self.assertIn("Pin: est.jpg", app._texto_dia_cal(self.reloj.date().replace(day=24)))
+        celda24 = app._celdas_calendario["2026-12-24"]
+        textos = [str(w.cget("text")) for w in self.hijos(celda24) if isinstance(w, tk.Label)]
+        self.assertIn("✓ Posted", textos)
+        celda25 = app._celdas_calendario["2026-12-25"]
+        textos = [str(w.cget("text")) for w in self.hijos(celda25) if isinstance(w, tk.Label)]
+        self.assertIn("✗ Failed", textos)
+        with mock.patch.object(pi.messagebox, "askyesno", return_value=False):
+            app._quitar_mes_calendario()
+        self.assertEqual(pi.leer_calendario(pi.CALENDARIO_FILE).get("2026-12-24"), ["est.jpg"])
+        app._quitar_mes_calendario()
+        datos = pi.leer_calendario(pi.CALENDARIO_FILE)
+        self.assertNotIn("2026-12-24", datos)
+        self.assertEqual(datos.get("2027-01-05"), ["est.jpg"])
+        self.assertIn("removed from 1 day(s)", app.registro.get("1.0", "end"))
+        app._cerrar_calendario()
+
+    def test_botones_visibles_en_calendario_e_informe(self):
+        app = self.app
+        self.raiz.deiconify()
+        self.raiz.update()
+        try:
+            for abrir, cerrar in (
+                (app.abrir_calendario, app._cerrar_calendario),
+                (app.abrir_informe_posts, app._cerrar_informe_posts),
+            ):
+                abrir()
+                ventana = app._ventana_calendario or app._ventana_informe
+                self.assertIsNotNone(ventana)
+                ventana.update_idletasks()
+                ventana.update()
+                ancho, alto = ventana.winfo_width(), ventana.winfo_height()
+                x0, y0 = ventana.winfo_rootx(), ventana.winfo_rooty()
+                botones = [w for w in self.hijos(ventana) if isinstance(w, ttk.Button)]
+                self.assertGreaterEqual(len(botones), 3)
+                for boton in botones:
+                    texto = str(boton.cget("text"))
+                    self.assertTrue(boton.winfo_ismapped(), texto)
+                    self.assertGreaterEqual(boton.winfo_rootx(), x0, texto)
+                    self.assertLessEqual(
+                        boton.winfo_rootx() + boton.winfo_width(),
+                        x0 + ancho + 1, texto,
+                    )
+                    self.assertLessEqual(
+                        boton.winfo_rooty() + boton.winfo_height(),
+                        y0 + alto + 1, texto,
+                    )
+                cerrar()
+        finally:
+            self.raiz.withdraw()
+
+    def test_tarea_auto_se_actualiza_al_cambiar(self):
+        import time
+        app = self.app
+        app._tareas_auto_activo = True
+        self.addCleanup(setattr, app, "_tareas_auto_activo", False)
+        app.cuenta_activa = "ana"
+        app.var_auto.set(True)
+        app.var_auto_hora.set("9")
+        for clave in pi.DIAS_AUTO:
+            app.var_auto_dias[clave].set(True)
+        llamadas = []
+
+        def falso(cuenta, horas, dias):
+            llamadas.append((cuenta, horas, dias))
+            return True
+
+        with mock.patch.object(pi, "sincronizar_tarea_auto", side_effect=falso):
+            app._sincronizar_tarea_auto()
+            for _ in range(150):
+                if llamadas:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(llamadas, [("ana", [(9, None)], [0, 1, 2, 3, 4, 5, 6])])
+        app.var_auto.set(False)
+        with mock.patch.object(pi, "sincronizar_tarea_auto", return_value=True) as sincronizar:
+            app._cambiar_auto()
+            for _ in range(150):
+                if sincronizar.called:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(sincronizar.call_args[0], ("ana", [], []))
+        app._atender("tarea_auto", "Auto post: Windows did not accept the scheduled task.")
+        self.assertIn("did not accept the scheduled task", app.registro.get("1.0", "end"))
+
+    def test_ffmpeg_aviso_progreso_y_listo(self):
+        app = self.app
+        app.cuenta_activa = "ana"
+        app._ffmpeg_bajando = False
+        with mock.patch.object(pi, "disponible", return_value=False), \
+                mock.patch.object(pi.messagebox, "askyesno", return_value=False):
+            app._ofrecer_ffmpeg()
+        self.assertIn("Press «Download ffmpeg»", app.registro.get("1.0", "end"))
+        app._atender_ffmpeg(("progreso", 42))
+        self.assertIn("42%", str(app.etiqueta_estado.cget("text")))
+        falso = self._tmp / "ffmpeg.exe"
+        falso.write_bytes(b"MZ")
+        with mock.patch.object(pi, "disponible", return_value=False):
+            app._atender_ffmpeg(("listo", str(falso)))
+        self.assertIn("could not be installed", app.registro.get("1.0", "end"))
+        with mock.patch.object(pi, "disponible", return_value=True):
+            app._atender_ffmpeg(("listo", str(falso)))
+        self.assertFalse(app._ffmpeg_bajando)
+        self.assertIn("ffmpeg is ready", app.registro.get("1.0", "end"))
+        self.assertIn("ffmpeg ready", str(app.etiqueta_estado.cget("text")))
+        app._atender_ffmpeg(("error", "sin red"))
+        self.assertTrue(any("sin red" in str(d[1]) for d in self.dialogos))
 
     def test_cambiar_de_cuenta_guarda_y_carga_sus_datos(self):
         app = self.app

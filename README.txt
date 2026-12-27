@@ -116,9 +116,12 @@ All of these extra tools are free and live inside the app:
   keeps its own session, posted photos, texts, draft, voice, calendar,
   auto post and queue. Switching accounts switches all of it.
 - Post calendar: press "Calendar…" in step 5. It shows the month with the
-  auto post sends. Click a day and press "Pin selected photos", or drag
-  photos from the list onto a day. The auto post posts those photos first
-  that day.
+  auto post sends and the state of each day with posts (✓ Posted or
+  ✗ Failed). Click a day and press "Pin selected photos", or drag one or
+  more marked photos from the list onto a day. Drag a pinned photo to
+  another day to move it, or hold Ctrl to copy it. Drag a pin onto another
+  pin of the same day to change the order. "Clear day" and "Clear month"
+  remove pins. The auto post posts the pinned photos first that day.
 - First comment: write "First comment" and, if you want, tick "Hashtags in
   the comment" so the hashtags go in the comment instead of the caption.
 - Frames and fonts: choose Classic, Polaroid, Film, Magazine, Postcard or
@@ -134,8 +137,10 @@ All of these extra tools are free and live inside the app:
 - Reels and short video: add .mp4, .mov, .m4v or .webm videos. The preview
   shows the first frame, and the app posts them as Reels (or video stories)
   at 1080 x 1920 with the frame and the signature. You can cut the start
-  and the end in seconds. Reels need ffmpeg installed; if it is missing, the
-  app says so clearly.
+  and the end in seconds. Videos use ffmpeg, a free video tool. If it is
+  missing, the window shows "Download ffmpeg" at the top: press it and the
+  app downloads ffmpeg (about 120 MB), checks its SHA256 and keeps it in
+  "datos/bin". You can also install ffmpeg yourself or put it on the PATH.
 
 
 The steps of the window
@@ -379,6 +384,13 @@ or wake the computer, as long as it is still the same day. If several times
 passed, it posts only the last one and skips the earlier ones. If the
 watched folder has no new photo at that time, the app waits and posts when a
 new photo appears that day; "Activity" says when the folder is empty.
+
+The installed app also adds a task in Windows Task Scheduler with your auto
+post days and times (one task for the active account, named "LightSeeAI
+AutoPost"). Windows opens LightSeeAI in the tray at those times even if the
+app was closed. If the computer was off, the task runs when Windows starts
+and the app posts that day if the hour still counts. Turning auto post off or
+uninstalling LightSeeAI removes the task.
 
 If the auto post fails (for example, no internet), that time is not marked
 as done. The app shows the failure once, in the red bar and with a Windows

@@ -11,9 +11,12 @@ of the window.
   voz, su calendario, su auto post y su cola. Cambiar de cuenta cambia todo
   y pide la clave solo si esa cuenta no tiene sesión guardada.
 - Calendario de envíos: botón "Calendar…" en el paso 5. Muestra el mes con
-  los envíos del auto post y permite fijar fotos a un día con "Pin selected
-  photos" o arrastrándolas desde la lista. El auto post usa primero esas
-  fotos ese día.
+  los envíos del auto post y el estado de cada día (✓ Posted o ✗ Failed).
+  Fija fotos a un día con "Pin selected photos" o arrastrando una o varias
+  fotos marcadas desde la lista. Arrastra una foto fijada a otro día para
+  moverla (o con Ctrl para copiarla) y suéltala sobre otra del mismo día
+  para cambiar el orden. Botones "Clear day" y "Clear month". El auto post
+  usa primero esas fotos ese día.
 - Primer comentario y etiquetas: caja "First comment" y casilla "Hashtags in
   the comment". El comentario se añade después de publicar; si falla, el
   post ya quedó publicado y se avisa en "Activity".
@@ -32,8 +35,14 @@ of the window.
 - Reels y video corto: la app abre videos .mp4, .mov, .m4v y .webm. Muestra
   el primer cuadro en la vista previa, los publica como Reel (o historia
   con video) en tamaño 1080 × 1920 con marco y firma, y permite cortar el
-  inicio y el fin en segundos. Necesita ffmpeg instalado; si falta, avisa
-  con un mensaje claro.
+  inicio y el fin en segundos. Usa ffmpeg; si falta, el botón "Download
+  ffmpeg" en la cabecera lo descarga (con progreso), comprueba su SHA256 y
+  lo guarda en "datos/bin".
+- Auto post en segundo plano: la app instalada crea una tarea de Windows
+  ("LightSeeAI AutoPost") con los días y horas del auto post de la cuenta
+  activa. Windows abre la app en la bandeja a esa hora aunque estuviera
+  cerrada, y la abre al encender si la PC estaba apagada. Apagar el auto
+  post o desinstalar la app quita la tarea.
 
 ## 2.8 — 2026-12-26
 

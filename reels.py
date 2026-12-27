@@ -13,13 +13,19 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import urllib.error
+import urllib.request
+import zipfile
 from pathlib import Path
 
 EXTENSIONES_VIDEO = (".mp4", ".mov", ".m4v", ".webm")
 ANCHO_REEL = 1080
 ALTO_REEL = 1920
 BANDERA = 0x08000000 if os.name == "nt" else 0
+URL_FFMPEG_ZIP = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+URL_FFMPEG_SHA = URL_FFMPEG_ZIP + ".sha256"
 
 
 def es_video(ruta):
@@ -27,16 +33,117 @@ def es_video(ruta):
     return Path(str(ruta or "")).suffix.lower() in EXTENSIONES_VIDEO
 
 
+def carpeta_bin():
+    """Folder where LightSeeAI keeps its own ffmpeg.exe."""
+    ruta = os.environ.get("LIGHTSEEAI_BIN", "").strip()
+    if ruta:
+        return Path(ruta)
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent
+    else:
+        base = Path(__file__).resolve().parent
+    return base / "datos" / "bin"
+
+
 def ffmpeg():
     """Path of ffmpeg, or "" if it is not installed."""
     ruta = os.environ.get("LIGHTSEEAI_FFMPEG", "").strip()
     if ruta and Path(ruta).is_file():
         return ruta
+    propio = carpeta_bin() / "ffmpeg.exe"
+    if propio.is_file():
+        return str(propio)
     return shutil.which("ffmpeg") or ""
 
 
 def disponible():
     return bool(ffmpeg())
+
+
+def _sha256_archivo(ruta):
+    resumen = hashlib.sha256()
+    with open(ruta, "rb") as archivo:
+        for trozo in iter(lambda: archivo.read(1024 * 1024), b""):
+            resumen.update(trozo)
+    return resumen.hexdigest()
+
+
+def instalar_ffmpeg(carpeta=None, url_zip=URL_FFMPEG_ZIP, url_sha=None,
+                    progreso=None, timeout=60):
+    """Download ffmpeg.exe from gyan.dev, check its SHA256 and keep it.
+
+    ``progreso`` is called with the percent downloaded. Returns the path of
+    ffmpeg.exe. Raises RuntimeError with a clear message when it fails.
+    """
+    carpeta = Path(carpeta) if carpeta else carpeta_bin()
+    url_sha = url_sha or (url_zip + ".sha256")
+    cabeceras = {"User-Agent": "LightSeeAI-ffmpeg"}
+    try:
+        with urllib.request.urlopen(
+            urllib.request.Request(url_sha, headers=cabeceras), timeout=20
+        ) as respuesta:
+            texto = respuesta.read().decode("utf-8", "replace")
+    except (OSError, urllib.error.URLError, ValueError) as error:
+        raise RuntimeError(f"Could not get the ffmpeg SHA256: {error}") from error
+    cifra = re.search(r"\b[0-9a-fA-F]{64}\b", texto)
+    if not cifra:
+        raise RuntimeError("The ffmpeg SHA256 file is not valid.")
+    esperado = cifra.group().lower()
+    temporal = Path(tempfile.gettempdir()) / f"lightseeai_ffmpeg_{os.getpid()}.zip"
+    resumen = hashlib.sha256()
+    try:
+        with urllib.request.urlopen(
+            urllib.request.Request(url_zip, headers=cabeceras), timeout=timeout
+        ) as respuesta, open(temporal, "wb") as salida:
+            total = int(respuesta.headers.get("Content-Length") or 0)
+            bajado = 0
+            ultimo = -1
+            while True:
+                parte = respuesta.read(262144)
+                if not parte:
+                    break
+                salida.write(parte)
+                resumen.update(parte)
+                bajado += len(parte)
+                if total and progreso:
+                    pct = bajado * 100 // total
+                    if pct != ultimo:
+                        ultimo = pct
+                        progreso(pct)
+        if resumen.hexdigest() != esperado:
+            raise RuntimeError(
+                "The ffmpeg download did not match its SHA256. It was not installed."
+            )
+        carpeta.mkdir(parents=True, exist_ok=True)
+        destino = carpeta / "ffmpeg.exe"
+        parcial = carpeta / "ffmpeg.exe.tmp"
+        try:
+            with zipfile.ZipFile(temporal) as paquete:
+                miembro = ""
+                for nombre in paquete.namelist():
+                    if nombre.replace("\\", "/").lower().endswith("/bin/ffmpeg.exe"):
+                        miembro = nombre
+                        break
+                if not miembro:
+                    raise RuntimeError("The ffmpeg download has no ffmpeg.exe.")
+                with paquete.open(miembro) as origen, open(parcial, "wb") as salida:
+                    shutil.copyfileobj(origen, salida)
+            if parcial.stat().st_size == 0:
+                raise RuntimeError("The ffmpeg.exe from the download is empty.")
+            os.replace(parcial, destino)
+        finally:
+            try:
+                parcial.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return str(destino)
+    except (OSError, urllib.error.URLError, zipfile.BadZipFile) as error:
+        raise RuntimeError(f"Could not download ffmpeg: {error}") from error
+    finally:
+        try:
+            temporal.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _correr(orden, timeout=120):
@@ -114,7 +221,8 @@ def preparar_video(origen, carpeta, overlay=None, fondo="#ffffff", desde=0.0,
     programa = ffmpeg()
     if not programa:
         raise RuntimeError(
-            "Video needs ffmpeg. Install ffmpeg or put ffmpeg.exe on the PATH."
+            "Video needs ffmpeg. Press «Download ffmpeg» in LightSeeAI, or "
+            "install ffmpeg or put ffmpeg.exe on the PATH."
         )
     origen = Path(str(origen))
     carpeta = Path(carpeta)

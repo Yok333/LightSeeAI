@@ -263,6 +263,77 @@ def quitar_calendario(datos, fecha):
     return nuevo
 
 
+def mover_pin_calendario(datos, origen, indice, destino, antes_de=None,
+                         copiar=False):
+    """Move (or copy) one pinned photo to a day, before another pin.
+
+    ``antes_de`` is the position on the target day, or None to add it at the
+    end. Returns (new_dict, changed). The given dict is not changed.
+    """
+    nuevo = {k: list(v) for k, v in (datos or {}).items()}
+    origen, destino = str(origen or ""), str(destino or "")
+    lista_o = nuevo.get(origen, [])
+    try:
+        indice = int(indice)
+    except (TypeError, ValueError):
+        return nuevo, False
+    if not origen or not destino or indice < 0 or indice >= len(lista_o):
+        return nuevo, False
+    foto = lista_o[indice]
+    if antes_de is not None:
+        try:
+            antes_de = int(antes_de)
+        except (TypeError, ValueError):
+            antes_de = None
+    if copiar:
+        if origen == destino:
+            return nuevo, False
+        lista_d = nuevo.setdefault(destino, [])
+        if foto in lista_d:
+            return nuevo, False
+        pos = len(lista_d) if antes_de is None else max(0, min(len(lista_d), antes_de))
+        lista_d.insert(pos, foto)
+        return nuevo, True
+    if origen == destino:
+        if antes_de is None:
+            return nuevo, False
+        lista_o.pop(indice)
+        pos = antes_de - 1 if antes_de > indice else antes_de
+        pos = max(0, min(len(lista_o), pos))
+        if pos == indice:
+            return nuevo, False
+        lista_o.insert(pos, foto)
+        return nuevo, True
+    lista_o.pop(indice)
+    if not lista_o:
+        nuevo.pop(origen, None)
+    lista_d = nuevo.setdefault(destino, [])
+    if foto in lista_d:
+        lista_d.remove(foto)
+    pos = len(lista_d) if antes_de is None else max(0, min(len(lista_d), antes_de))
+    lista_d.insert(pos, foto)
+    return nuevo, True
+
+
+def estado_posts_por_dia(posts):
+    """Map «YYYY-MM-DD» to «ok» or «fallo» from the post history.
+
+    A good post on a day wins over a failed one.
+    """
+    salida = {}
+    for post in posts or []:
+        if not isinstance(post, dict):
+            continue
+        fecha = str(post.get("fecha") or "")[:10]
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", fecha):
+            continue
+        if post.get("ok"):
+            salida[fecha] = "ok"
+        elif salida.get(fecha) != "ok":
+            salida[fecha] = "fallo"
+    return salida
+
+
 def fotos_calendario(datos, fecha, carpeta=None):
     """Photo paths pinned for a day. Relative paths use ``carpeta``."""
     salida = []

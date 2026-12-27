@@ -6,6 +6,7 @@ administrador: todo va a la carpeta del usuario.
 """
 
 import ctypes
+import json
 import os
 import shutil
 import subprocess
@@ -323,6 +324,44 @@ def quitar_inicio_windows(destino=None):
                         pass
     except OSError:
         return False
+    return True
+
+
+def quitar_tareas_auto(destino=None):
+    """Quita las tareas de Windows que abren LightSeeAI para el auto post."""
+    nombres = set()
+    if destino is not None:
+        try:
+            datos = json.loads(
+                (Path(destino) / "datos" / "tareas_auto.json")
+                .read_text(encoding="utf-8")
+            )
+            if isinstance(datos, dict) and datos.get("nombre"):
+                nombres.add(str(datos["nombre"]))
+        except (OSError, ValueError):
+            pass
+    bandera = 0x08000000 if os.name == "nt" else 0
+    try:
+        salida = subprocess.run(
+            ["schtasks", "/Query", "/FO", "CSV", "/NH"],
+            capture_output=True, text=True, timeout=30,
+            creationflags=bandera,
+        )
+        for linea in (salida.stdout or "").splitlines():
+            nombre = linea.split('\",\"')[0].strip('"')
+            if nombre.startswith("LightSeeAI AutoPost "):
+                nombres.add(nombre)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for nombre in nombres:
+        try:
+            subprocess.run(
+                ["schtasks", "/Delete", "/TN", nombre, "/F"],
+                capture_output=True, text=True, timeout=30,
+                creationflags=bandera,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
     return True
 
 
@@ -652,6 +691,7 @@ def desinstalar_silencioso(destino=None, borrar_datos=False):
     quitar_accesos()
     quitar_registro()
     quitar_inicio_windows(destino)
+    quitar_tareas_auto(destino)
     try:
         if destino.exists():
             quitar_archivos(destino, borrar_datos, propio)

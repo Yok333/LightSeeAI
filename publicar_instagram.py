@@ -81,13 +81,14 @@ from motor_edicion import (
 
 from extras import (
     anotar_post, asignar_calendario, borrar_voz, crear_collage,
-    fotos_calendario, guardar_calendario, guardar_cuentas, guardar_voz,
-    leer_calendario, leer_cuentas, leer_posts, leer_voz, nombre_carpeta_cuenta,
-    quitar_calendario, resumen_posts,
+    estado_posts_por_dia, fotos_calendario, guardar_calendario,
+    guardar_cuentas, guardar_voz, leer_calendario, leer_cuentas, leer_posts,
+    leer_voz, mover_pin_calendario, nombre_carpeta_cuenta, quitar_calendario,
+    resumen_posts,
 )
 from reels import (
-    ALTO_REEL, ANCHO_REEL, EXTENSIONES_VIDEO, datos_video, es_video,
-    fotograma, preparar_video,
+    ALTO_REEL, ANCHO_REEL, EXTENSIONES_VIDEO, datos_video, disponible,
+    es_video, fotograma, instalar_ffmpeg, preparar_video,
 )
 
 try:  # Icono en la bandeja del sistema, junto al reloj
@@ -172,6 +173,7 @@ CALENDARIO_FILE = DATA_DIR / "calendario.json"
 HISTORIAL_POSTS_FILE = DATA_DIR / "historial_posts.jsonl"
 VOZ_FILE = DATA_DIR / "voz.txt"
 COLLAGES_DIR = DATA_DIR / "collages"
+TAREAS_AUTO_FILE = DATA_DIR / "tareas_auto.json"
 # Archivos que son de cada cuenta: al cambiar de cuenta se guardan y se
 # cambian juntos. Los ajustes, los estilos y las copias son de la app.
 ARCHIVOS_CUENTA = (
@@ -188,7 +190,7 @@ def _fijar_rutas_datos(datos, copias):
     global AJUSTES_FILE, POSTED_FILE, POSTS_FILE, HUELLAS_FILE, BORRADOR_FILE
     global ESTILOS_FILE, TEXTOS_FILE, ACTIVIDAD_FILE, ERROR_LOG_FILE, ENTRADA_FILE
     global CUENTAS_FILE, CUENTAS_DIR, CALENDARIO_FILE, HISTORIAL_POSTS_FILE
-    global VOZ_FILE, COLLAGES_DIR
+    global VOZ_FILE, COLLAGES_DIR, TAREAS_AUTO_FILE
     DATA_DIR = Path(datos)
     BACKUPS_DIR = Path(copias)
     SESSION_FILE = DATA_DIR / "sesion.json"
@@ -211,6 +213,7 @@ def _fijar_rutas_datos(datos, copias):
     HISTORIAL_POSTS_FILE = DATA_DIR / "historial_posts.jsonl"
     VOZ_FILE = DATA_DIR / "voz.txt"
     COLLAGES_DIR = DATA_DIR / "collages"
+    TAREAS_AUTO_FILE = DATA_DIR / "tareas_auto.json"
     os.environ["LIGHTSEEAI_DIR"] = str(DATA_DIR / "ia")
 MAX_POSTS_DIA = 20       # posts al día antes de esperar a mañana
 DIAS_AUTO = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -2377,6 +2380,198 @@ def migrar_inicio_windows():
     return True
 
 
+DIAS_TAREA = (
+    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+    "Sunday",
+)
+TAREA_AUTO_PREFIJO = "LightSeeAI AutoPost "
+
+
+def _nombre_tarea_auto(cuenta):
+    """Name of the Windows task that opens LightSeeAI for auto post."""
+    seguro = re.sub(r"[^\w.-]", "_", str(cuenta or "").strip()) or "default"
+    return TAREA_AUTO_PREFIJO + seguro
+
+
+def _ejecutable_tarea_auto():
+    """Command and arguments that open LightSeeAI minimized in the tray."""
+    if getattr(sys, "frozen", False):
+        return str(sys.executable), "--tray"
+    python = Path(sys.executable)
+    if os.name == "nt" and python.with_name("pythonw.exe").is_file():
+        python = python.with_name("pythonw.exe")
+    return str(python), f'"{Path(__file__).resolve()}" --tray'
+
+
+def xml_tarea_auto(horas, dias, comando, argumentos, ahora=None):
+    """XML of the Windows task that opens LightSeeAI at the auto post times.
+
+    One weekly trigger per time. «StartWhenAvailable» makes Windows open the
+    app after the computer was off, so the auto post catches up that day.
+    """
+    ahora = ahora or datetime.now()
+    bloques = []
+    dias_xml = "".join(
+        f"<{DIAS_TAREA[d]}/>" for d in sorted(set(dias or [])) if 0 <= d <= 6
+    )
+    if not dias_xml:
+        return ""
+    for hora, minuto in horas or []:
+        try:
+            momento = (
+                f"{int(hora):02d}:"
+                f"{int(minuto if minuto is not None else 0):02d}:00"
+            )
+        except (TypeError, ValueError):
+            continue
+        bloques.append(
+            "<CalendarTrigger>"
+            f"<StartBoundary>{ahora.strftime('%Y-%m-%d')}T{momento}</StartBoundary>"
+            "<Enabled>true</Enabled>"
+            "<ScheduleByWeek>"
+            f"<DaysOfWeek>{dias_xml}</DaysOfWeek>"
+            "<WeeksInterval>1</WeeksInterval>"
+            "</ScheduleByWeek>"
+            "</CalendarTrigger>"
+        )
+    if not bloques:
+        return ""
+
+    def esc(valor):
+        return (
+            str(valor).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;")
+        )
+
+    return (
+        '<?xml version="1.0" encoding="UTF-16"?>\n'
+        '<Task version="1.2" '
+        'xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">'
+        "<RegistrationInfo><Author>LightSeeAI</Author>"
+        "<Description>Opens LightSeeAI in the tray for auto post.</Description>"
+        "</RegistrationInfo>"
+        "<Triggers>" + "".join(bloques) + "</Triggers>"
+        '<Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType>'
+        "<RunLevel>LeastPrivilege</RunLevel></Principal></Principals>"
+        "<Settings>"
+        "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"
+        "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
+        "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"
+        "<AllowHardTerminate>true</AllowHardTerminate>"
+        "<StartWhenAvailable>true</StartWhenAvailable>"
+        "<RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>"
+        "<IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd>"
+        "<RestartOnIdle>false</RestartOnIdle></IdleSettings>"
+        "<AllowStartOnDemand>true</AllowStartOnDemand>"
+        "<Enabled>true</Enabled><Hidden>false</Hidden>"
+        "<RunOnlyIfIdle>false</RunOnlyIfIdle>"
+        "<WakeToRun>false</WakeToRun>"
+        "<ExecutionTimeLimit>PT10M</ExecutionTimeLimit>"
+        "<Priority>7</Priority>"
+        "</Settings>"
+        '<Actions Context="Author"><Exec>'
+        f"<Command>{esc(comando)}</Command>"
+        f"<Arguments>{esc(argumentos)}</Arguments>"
+        "</Exec></Actions>"
+        "</Task>\n"
+    )
+
+
+def _leer_tarea_auto(archivo):
+    try:
+        datos = json.loads(Path(archivo).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return datos if isinstance(datos, dict) else {}
+
+
+def _guardar_tarea_auto(archivo, datos):
+    try:
+        archivo = Path(archivo)
+        archivo.parent.mkdir(parents=True, exist_ok=True)
+        archivo.write_text(
+            json.dumps(datos or {}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def sincronizar_tarea_auto(cuenta, horas, dias, ahora=None, archivo=None,
+                           correr=None, ejecutable=None):
+    """Create, update or delete the Windows task for auto post.
+
+    Returns True when the task matches the settings. Outside Windows it does
+    nothing and returns False.
+    """
+    if os.name != "nt":
+        return False
+    archivo = Path(archivo) if archivo else TAREAS_AUTO_FILE
+    correr = correr or subprocess.run
+    datos = _leer_tarea_auto(archivo)
+    anterior = str(datos.get("nombre") or "")
+    comando, argumentos = ejecutable or _ejecutable_tarea_auto()
+    dias = sorted(set(dias or []))
+    horas = list(horas or [])
+    deseado = _nombre_tarea_auto(cuenta) if (dias and horas) else ""
+    firma = hashlib.sha1(
+        f"{cuenta}|{comando}|{argumentos}|{horas}|{dias}|{ahora}"
+        .encode("utf-8")
+    ).hexdigest()[:20]
+    firma_sin_ahora = hashlib.sha1(
+        f"{cuenta}|{comando}|{argumentos}|{horas}|{dias}".encode("utf-8")
+    ).hexdigest()[:20]
+
+    def llamar(argumentos_schtasks):
+        try:
+            return correr(
+                ["schtasks"] + argumentos_schtasks,
+                capture_output=True, text=True, timeout=30,
+                creationflags=0x08000000,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    if anterior and anterior != deseado:
+        llamar(["/Delete", "/TN", anterior, "/F"])
+        anterior = ""
+    if not deseado:
+        _guardar_tarea_auto(archivo, {})
+        return True
+    if (anterior == deseado
+            and str(datos.get("firma") or "") == firma_sin_ahora):
+        return True
+    xml = xml_tarea_auto(horas, dias, comando, argumentos, ahora=ahora)
+    if not xml:
+        if anterior:
+            llamar(["/Delete", "/TN", anterior, "/F"])
+        _guardar_tarea_auto(archivo, {})
+        return False
+    temporal = (
+        Path(tempfile.gettempdir()) / f"lightseeai_tarea_{os.getpid()}.xml"
+    )
+    resultado = None
+    try:
+        temporal.write_bytes(xml.encode("utf-16"))
+        resultado = llamar(
+            ["/Create", "/TN", deseado, "/XML", str(temporal), "/F"]
+        )
+    except OSError:
+        resultado = None
+    finally:
+        try:
+            temporal.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if resultado is None or getattr(resultado, "returncode", 1) != 0:
+        _guardar_tarea_auto(archivo, {})
+        return False
+    _guardar_tarea_auto(
+        archivo, {"nombre": deseado, "firma": firma_sin_ahora}
+    )
+    return True
+
+
 def pedir_bandeja(argumentos):
     """Devuelve True si la app se abrió minimizada en la bandeja."""
     return "--tray" in [str(arg).lower() for arg in argumentos]
@@ -2434,6 +2629,14 @@ class App:
         self.cola = queue.Queue()
         self.ocupado = False
         self._actualizando = False
+        self._ffmpeg_bajando = False
+        self._tareas_auto_activo = bool(
+            getattr(sys, "frozen", False)
+            or os.environ.get("LIGHTSEEAI_TAREAS") == "1"
+        )
+        self._arrastre_pin = None
+        self._arrastre_indices = []
+        self._estados_posts_cal = {}
         self._version_nueva = ""
         self._url_version = ""
         self._url_instalador = ""
@@ -2651,6 +2854,7 @@ class App:
         if fotos_iniciales:
             self._agregar_rutas(fotos_iniciales)
         self._reiniciar_historial()
+        self._sincronizar_tarea_auto()
         raiz.protocol("WM_DELETE_WINDOW", self._cerrar)
         raiz.bind("<Configure>", self._recordar_ventana)
         raiz.bind("<Unmap>", self._al_minimizar, add="+")
@@ -3150,6 +3354,12 @@ class App:
             cabecera, text="Update", style="Acento.TButton",
             command=self.instalar_actualizacion,
         )
+        self.boton_ffmpeg = ttk.Button(
+            cabecera, text="Download ffmpeg",
+            command=self._descargar_ffmpeg,
+        )
+        if not disponible():
+            self.boton_ffmpeg.pack(side="left", padx=(8, 0))
         self.etiqueta_cuenta = tk.Label(
             cabecera, text="Not connected", bg="#10263d", fg=CIAN,
             padx=12, pady=4, font=(FUENTE, 9),
@@ -4320,6 +4530,36 @@ class App:
             return
         self._actualizar_etiqueta_auto()
         self._guardar_ajustes()
+        self._sincronizar_tarea_auto()
+
+    def _sincronizar_tarea_auto(self):
+        """Keeps the Windows task that opens LightSeeAI for auto post."""
+        if not getattr(self, "_tareas_auto_activo", False):
+            return
+        cuenta = self.cuenta_activa or self.cuenta or ""
+        activo = bool(self.var_auto.get())
+        horas = self._horas_auto() if activo else []
+        dias = self._dias_auto() if activo else []
+
+        def tarea():
+            try:
+                listo = sincronizar_tarea_auto(cuenta, horas, dias)
+            except Exception as error:  # noqa: BLE001 - no corta la app
+                self.cola.put((
+                    "tarea_auto",
+                    "Auto post: the Windows task could not be updated: "
+                    + mensaje_claro(error),
+                ))
+                return
+            if not listo and activo and dias:
+                self.cola.put((
+                    "tarea_auto",
+                    "Auto post: Windows did not accept the scheduled task. "
+                    "The auto post still works while LightSeeAI is open or "
+                    "in the tray.",
+                ))
+
+        threading.Thread(target=tarea, daemon=True).start()
 
     def _actualizar_etiqueta_auto(self):
         if not hasattr(self, "etiqueta_auto"):
@@ -6332,6 +6572,7 @@ class App:
         self._actualizar_etiqueta_auto()
         self._actualizar_etiqueta_voz()
         self._pintar_calendario()
+        self._sincronizar_tarea_auto()
 
     def _cargar_clave_guardada(self):
         """Pone la clave guardada de la cuenta activa en el formulario."""
@@ -7176,7 +7417,7 @@ class App:
         ventana.title("Post calendar")
         ventana.configure(bg=FONDO)
         ventana.transient(self.raiz)
-        ventana.geometry("840x640")
+        ventana.geometry("880x640")
         marco = tk.Frame(ventana, bg=FONDO, padx=12, pady=10)
         marco.pack(fill="both", expand=True)
         cabecera = tk.Frame(marco, bg=TARJETA)
@@ -7219,15 +7460,16 @@ class App:
         fila_botones.pack(side="bottom", fill="x", pady=(8, 0))
         tk.Label(
             fila_botones,
-            text=(
-                "Drag photos from the list onto a day, or click a day and "
-                "press «Pin selected photos»."
-            ),
+            text="Drag photos to a day. Drag a pin to move it; Ctrl copies.",
             bg=FONDO, fg=TEXTO_SUAVE, font=(FUENTE, 8),
         ).pack(side="left")
         ttk.Button(
             fila_botones, text="Close", command=self._cerrar_calendario
         ).pack(side="right")
+        ttk.Button(
+            fila_botones, text="Clear month",
+            command=self._quitar_mes_calendario,
+        ).pack(side="right", padx=(0, 6))
         ttk.Button(
             fila_botones, text="Clear day", command=self._quitar_dia_calendario
         ).pack(side="right", padx=(0, 6))
@@ -7237,6 +7479,7 @@ class App:
         ).pack(side="right", padx=(0, 6))
         self.rejilla_cal.pack(fill="both", expand=True)
         self._pintar_calendario()
+        ventana.bind("<ButtonRelease-1>", self._soltar_en_calendario, add="+")
         ventana.protocol("WM_DELETE_WINDOW", self._cerrar_calendario)
 
     def _cerrar_calendario(self):
@@ -7262,10 +7505,10 @@ class App:
         self._dia_cal_select = ahora.strftime("%Y-%m-%d")
         self._pintar_calendario()
 
-    def _texto_dia_cal(self, dia, del_mes=True):
+    def _lineas_auto_dia(self, dia, del_mes=True):
+        """Lines of the auto post sends of a day, for the calendar."""
         if not del_mes:
-            return ""
-        iso = dia.strftime("%Y-%m-%d")
+            return []
         lineas = []
         if self.var_auto.get() and dia.weekday() in self._dias_auto():
             destino = (
@@ -7278,11 +7521,30 @@ class App:
                 elif self._clave_slot(momento) in self._auto_saltados:
                     marca = " –"
                 lineas.append(f"{momento.strftime('%H:%M')} {destino}{marca}")
+        return lineas
+
+    def _Pines_dia_cal(self, iso):
+        """Pinned photos of a day: list of (shown name, full path)."""
         carpeta = self.var_carpeta.get()
+        salida = []
         for ruta in fotos_calendario(self._calendario, iso, carpeta):
             nombre = Path(ruta).name
             if len(nombre) > 20:
                 nombre = nombre[:17] + "…"
+            salida.append((nombre, ruta))
+        return salida
+
+    def _texto_dia_cal(self, dia, del_mes=True):
+        if not del_mes:
+            return ""
+        iso = dia.strftime("%Y-%m-%d")
+        lineas = self._lineas_auto_dia(dia, del_mes)
+        estado = getattr(self, "_estados_posts_cal", {}).get(iso)
+        if estado == "ok":
+            lineas.append("✓ Posted")
+        elif estado == "fallo":
+            lineas.append("✗ Failed")
+        for nombre, _ruta in self._Pines_dia_cal(iso):
             lineas.append("Pin: " + nombre)
         return "\n".join(lineas[:6])
 
@@ -7308,6 +7570,9 @@ class App:
         for hijo in self.rejilla_cal.winfo_children():
             hijo.destroy()
         self._celdas_calendario = {}
+        self._estados_posts_cal = estado_posts_por_dia(
+            leer_posts(HISTORIAL_POSTS_FILE, limite=600)
+        )
         hoy_iso = _ahora().strftime("%Y-%m-%d")
         semanas = calendario_py.Calendar(firstweekday=0).monthdatescalendar(anio, mes)
         usadas = semanas[:6]
@@ -7337,16 +7602,42 @@ class App:
                     font=(FUENTE, 8, "bold"), anchor="w",
                 )
                 etiqueta_dia.pack(fill="x", padx=4, pady=(2, 0))
-                etiqueta_texto = tk.Label(
-                    celda, text=self._texto_dia_cal(dia, del_mes), bg=fondo,
-                    fg=TEXTO_SUAVE, font=(FUENTE, 7), anchor="nw",
-                    justify="left", wraplength=100,
+                label_mes = lambda _e, f=iso: self._elegir_dia_cal(f)
+                celda.bind("<Button-1>", label_mes)
+                etiqueta_dia.bind("<Button-1>", label_mes)
+                lineas = self._lineas_auto_dia(dia, del_mes)
+                if lineas:
+                    etiqueta_auto = tk.Label(
+                        celda, text="\n".join(lineas[:3]), bg=fondo,
+                        fg=TEXTO_SUAVE, font=(FUENTE, 7), anchor="nw",
+                        justify="left", wraplength=100,
+                    )
+                    etiqueta_auto.pack(fill="x", padx=4)
+                    etiqueta_auto.bind("<Button-1>", label_mes)
+                estado = (
+                    self._estados_posts_cal.get(iso) if del_mes else ""
                 )
-                etiqueta_texto.pack(fill="both", expand=True, padx=4, pady=(0, 2))
-                for widget in (celda, etiqueta_dia, etiqueta_texto):
-                    widget.bind(
-                        "<Button-1>",
-                        lambda _e, f=iso: self._elegir_dia_cal(f),
+                if estado:
+                    etiqueta_estado = tk.Label(
+                        celda,
+                        text="✓ Posted" if estado == "ok" else "✗ Failed",
+                        bg=fondo,
+                        fg=EXITO if estado == "ok" else COLOR_FALLO,
+                        font=(FUENTE, 7, "bold"), anchor="w",
+                    )
+                    etiqueta_estado.pack(fill="x", padx=4)
+                    etiqueta_estado.bind("<Button-1>", label_mes)
+                pines = self._Pines_dia_cal(iso) if del_mes else []
+                for indice, (nombre, _ruta) in enumerate(pines[:4]):
+                    etiqueta_pin = tk.Label(
+                        celda, text="Pin: " + nombre, bg=fondo,
+                        fg=TEXTO_SUAVE, font=(FUENTE, 7), anchor="nw",
+                        justify="left", wraplength=100,
+                    )
+                    etiqueta_pin.pin_cal = (iso, indice)
+                    etiqueta_pin.pack(fill="x", padx=4)
+                    etiqueta_pin.bind(
+                        "<ButtonPress-1>", self._empezar_arrastre_pin
                     )
                 self._celdas_calendario[iso] = celda
 
@@ -7402,21 +7693,112 @@ class App:
         self._pintar_calendario()
         self.escribir(f"Calendar: photos of {fecha} removed.")
 
-    def _empezar_arrastre_cal(self, _evento=None):
+    def _quitar_mes_calendario(self):
+        """Quita todas las fotos fijadas de los días que se ven."""
+        if self._cal_actual is None:
+            return
+        prefijo = self._cal_actual.strftime("%Y-%m")
+        fechas = [f for f in self._calendario if f.startswith(prefijo)]
+        nombre = self._cal_actual.strftime("%B %Y")
+        if not fechas:
+            self.escribir(f"Calendar: no pinned photos in {nombre}.")
+            return
+        if not messagebox.askyesno(
+            "Calendar",
+            f"Remove all pinned photos in {nombre}?",
+            parent=self._ventana_calendario,
+        ):
+            return
+        self._calendario = {
+            f: list(v) for f, v in self._calendario.items()
+            if not f.startswith(prefijo)
+        }
+        guardar_calendario(CALENDARIO_FILE, self._calendario)
+        self._pintar_calendario()
+        self.escribir(
+            f"Calendar: pinned photos removed from {len(fechas)} day(s) "
+            f"in {nombre}."
+        )
+
+    def _empezar_arrastre_cal(self, evento=None):
+        """Empieza a arrastrar las fotos marcadas hacia el calendario."""
         self._arrastre_cal = False
+        self._arrastre_pin = None
+        self._arrastre_indices = []
         if self._ventana_calendario is None:
             return
         try:
-            if self._ventana_calendario.winfo_exists():
-                self._arrastre_cal = True
+            if not self._ventana_calendario.winfo_exists():
+                return
         except tk.TclError:
-            pass
+            return
+        indices = []
+        if evento is not None:
+            try:
+                fila = self.lista.identify_row(evento.y)
+                marcadas = set(self.lista.selection())
+                if fila and fila in marcadas:
+                    indices = list(self._indices_lista())
+                elif fila and fila in self.fotos:
+                    indices = [self.fotos.index(fila)]
+            except (tk.TclError, AttributeError):
+                indices = []
+        if not indices:
+            indices = list(self._indices_lista())
+        self._arrastre_indices = indices
+        self._arrastre_cal = True
+
+    def _empezar_arrastre_pin(self, evento):
+        """Empieza a arrastrar una foto fijada de un día a otro."""
+        self._arrastre_cal = False
+        self._arrastre_pin = None
+        self._arrastre_indices = []
+        pin = getattr(getattr(evento, "widget", None), "pin_cal", None)
+        if not pin or self._ventana_calendario is None:
+            return
+        try:
+            if not self._ventana_calendario.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        self._arrastre_pin = pin
+        self._arrastre_cal = True
+
+    def _mover_pin_calendario(self, origen, indice, destino, antes_de=None,
+                              copiar=False):
+        """Mueve o copia una foto fijada de un día a otro."""
+        nuevo, movido = mover_pin_calendario(
+            self._calendario, origen, indice, destino, antes_de=antes_de,
+            copiar=copiar,
+        )
+        if not movido:
+            self._pintar_calendario()
+            return False
+        self._calendario = nuevo
+        guardar_calendario(CALENDARIO_FILE, self._calendario)
+        self._dia_cal_select = destino
+        self._pintar_calendario()
+        if origen == destino:
+            self.escribir(f"Calendar: pin order changed on {destino}.")
+        elif copiar:
+            self.escribir(
+                f"Calendar: 1 photo(s) copied from {origen} to {destino}."
+            )
+        else:
+            self.escribir(
+                f"Calendar: 1 photo(s) moved from {origen} to {destino}."
+            )
+        return True
 
     def _soltar_en_calendario(self, evento):
-        """Suelta fotos de la lista sobre un día del calendario."""
+        """Suelta fotos de la lista o un pin sobre un día del calendario."""
         if not getattr(self, "_arrastre_cal", False):
             return
         self._arrastre_cal = False
+        pinchado = getattr(self, "_arrastre_pin", None)
+        indices = list(getattr(self, "_arrastre_indices", []) or [])
+        self._arrastre_pin = None
+        self._arrastre_indices = []
         ventana = self._ventana_calendario
         if ventana is None:
             return
@@ -7427,14 +7809,35 @@ class App:
         except (tk.TclError, KeyError):
             return
         fecha = ""
+        pin_destino = None
         while widget is not None:
+            if pin_destino is None:
+                pin_destino = getattr(widget, "pin_cal", None)
             fecha = getattr(widget, "fecha_cal", "")
             if fecha:
                 break
             widget = getattr(widget, "master", None)
         if not fecha:
             return
-        rutas = [self.fotos[i] for i in self._indices_lista()]
+        if pinchado:
+            origen, indice = pinchado
+            antes_de = None
+            if pin_destino and pin_destino[0] == fecha:
+                antes_de = pin_destino[1]
+            try:
+                estado = int(getattr(evento, "state", 0) or 0)
+            except (TypeError, ValueError):
+                estado = 0
+            copiar = bool(estado & 0x0004)
+            if not origen or origen not in self._calendario:
+                return
+            self._mover_pin_calendario(
+                origen, indice, fecha, antes_de=antes_de, copiar=copiar
+            )
+            return
+        rutas = [self.fotos[i] for i in indices if 0 <= i < len(self.fotos)]
+        if not rutas:
+            rutas = [self.fotos[i] for i in self._indices_lista()]
         if not rutas:
             return
         self._dia_cal_select = fecha
@@ -8574,6 +8977,8 @@ class App:
             if getattr(self, "_pagina_actual", "") == "cuenta":
                 self._mostrar_pagina("fotos")
             self._auto_texto_pendiente()
+            if any(es_video(r) for r in self.fotos[inicio:]) and not disponible():
+                self._ofrecer_ffmpeg()
         if self.rechazadas == 1:
             self.escribir(
                 f"Not added {Path(rechazo).name}: the HEIC photo could not be "
@@ -14073,6 +14478,95 @@ class App:
         self._saliendo = True
         self.raiz.after(150, self._cerrar)
 
+    def _ofrecer_ffmpeg(self):
+        """Offers to download ffmpeg when a video needs it."""
+        if disponible() or getattr(self, "_ffmpeg_bajando", False):
+            return
+        if not messagebox.askyesno(
+            "Videos",
+            "Videos need a free tool called ffmpeg to show the preview and "
+            "post as Reels.\n\nLightSeeAI can download it now (about 120 MB) "
+            "and keep it in its data folder.\n\nDownload ffmpeg now?",
+            parent=self.raiz,
+        ):
+            self.escribir(
+                "Videos need ffmpeg. Press «Download ffmpeg» at the top of "
+                "the window to get it."
+            )
+            return
+        self._descargar_ffmpeg()
+
+    def _descargar_ffmpeg(self):
+        """Downloads ffmpeg.exe into the data folder, with progress."""
+        if getattr(self, "_ffmpeg_bajando", False) or disponible():
+            return
+        self._ffmpeg_bajando = True
+        try:
+            self.boton_ffmpeg.configure(
+                state="disabled", text="Downloading ffmpeg..."
+            )
+        except (tk.TclError, AttributeError):
+            pass
+        self.estado("Downloading ffmpeg... 0%", "#555")
+        self.escribir(
+            "Downloading ffmpeg (a free video tool) from gyan.dev..."
+        )
+
+        def tarea():
+            try:
+                ruta = instalar_ffmpeg(
+                    progreso=lambda pct: self.cola.put(
+                        ("ffmpeg", ("progreso", pct))
+                    )
+                )
+                self.cola.put(("ffmpeg", ("listo", ruta)))
+            except Exception as error:  # noqa: BLE001 - se avisa en ventana
+                self.cola.put(("ffmpeg", ("error", str(error))))
+
+        threading.Thread(target=tarea, daemon=True).start()
+
+    def _atender_ffmpeg(self, dato):
+        """Progress and result of the ffmpeg download."""
+        clase, valor = dato
+        if clase == "progreso":
+            self.estado(f"Downloading ffmpeg... {valor}%", "#555")
+            return
+        self._ffmpeg_bajando = False
+        try:
+            self.boton_ffmpeg.configure(
+                state="normal", text="Download ffmpeg"
+            )
+        except (tk.TclError, AttributeError):
+            pass
+        if clase == "error":
+            self.estado("ffmpeg could not be downloaded.", "#a33")
+            self.escribir(f"ffmpeg could not be downloaded: {valor}")
+            messagebox.showerror(
+                "Videos",
+                "ffmpeg could not be downloaded.\n\n"
+                f"{valor}\n\nCheck the internet and try again.",
+                parent=self.raiz,
+            )
+            return
+        ruta = Path(str(valor))
+        if not ruta.is_file() or not disponible():
+            self.estado("ffmpeg could not be installed.", "#a33")
+            self.escribir("ffmpeg could not be installed.")
+            return
+        try:
+            self.boton_ffmpeg.pack_forget()
+        except (tk.TclError, AttributeError):
+            pass
+        self.escribir(
+            "ffmpeg is ready. Videos now show their preview and post as "
+            "Reels."
+        )
+        self.estado("ffmpeg ready.", "#2a7")
+        self._vista_base = None
+        self._video_datos = None
+        self._mostrar_vista()
+        self._refrescar_estado()
+
     def _revisar_version(self):
         """Mira en GitHub si hay una versión nueva. Sin red, no hace nada."""
         def consultar():
@@ -14234,6 +14728,10 @@ class App:
             self._avisar_version(dato)
         elif tipo == "actualizacion":
             self._atender_actualizacion(dato)
+        elif tipo == "ffmpeg":
+            self._atender_ffmpeg(dato)
+        elif tipo == "tarea_auto":
+            self.escribir(str(dato))
         elif tipo == "copia":
             self._atender_copia(dato)
         elif tipo == "publicada":

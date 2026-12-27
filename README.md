@@ -91,7 +91,9 @@ new programs that few people have downloaded yet.
   wakes, as long as it is still the same day; if several times passed, it
   posts only the last one. If the post fails, it tries again later that
   day. The queue of next sends is visible under the days, with a button to
-  skip one send without posting it.
+  skip one send without posting it. The installed app adds a Windows task
+  that opens LightSeeAI in the tray at the auto post times, even when the
+  app was closed.
 - One photo, one carousel or one story each day: choose "day(s)" next to
   Pause and the hour. LightSeeAI posts one thing a day from the list.
 - Free extras: several accounts (each one with its own session, posted photos,
@@ -100,7 +102,9 @@ new programs that few people have downloaded yet.
   six frame styles (Classic, Polaroid, Film, Magazine, Postcard, Gallery),
   more signature fonts, captions that learn your voice from your past posts,
   a post report with "Retry failed", collage and feed grid preview, and
-  short videos posted as Reels.
+  short videos posted as Reels ("Download ffmpeg" in the window gets the
+  free video tool when it is missing). The calendar shows pins and the
+  state of each day; drag a pin to move it, or hold Ctrl to copy it.
 - Add folder: put every photo of a folder in the list with one click.
 - Photo list with thumbnails: each photo shows a small picture next to its
   name. Drag photos from Windows and drop them on the list or on the
