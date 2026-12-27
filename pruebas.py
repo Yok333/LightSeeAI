@@ -8047,7 +8047,8 @@ class PruebaExtrasApp(BaseConFalsos):
         ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
                 mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
                 mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
-                mock.patch.object(pi, "ffplay", return_value=""):
+                mock.patch.object(pi, "ffplay", return_value=""), \
+                mock.patch.object(pi, "disponible", return_value=True):
             ed = app.abrir_editor_video()
             self.assertIsNotNone(ed)
             self.assertIs(app._ventana_editor_video, ed)
@@ -8130,7 +8131,8 @@ class PruebaExtrasApp(BaseConFalsos):
         ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
                 mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
                 mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
-                mock.patch.object(pi, "ffplay", return_value=""):
+                mock.patch.object(pi, "ffplay", return_value=""), \
+                mock.patch.object(pi, "disponible", return_value=True):
             ed = app.abrir_editor_video()
             self.assertIn(
                 "(longer than 90 s)", str(ed.etiqueta_corte.cget("text"))
@@ -8188,7 +8190,8 @@ class PruebaExtrasApp(BaseConFalsos):
         ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
                 mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
                 mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
-                mock.patch.object(pi, "ffplay", return_value=""):
+                mock.patch.object(pi, "ffplay", return_value=""), \
+                mock.patch.object(pi, "disponible", return_value=True):
             ed = app.abrir_editor_video()
             self.assertTrue(self._esperar_hasta(lambda: ed._proxy is not None))
             mostrados = []
@@ -8273,7 +8276,8 @@ class PruebaExtrasApp(BaseConFalsos):
         ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
                 mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
                 mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
-                mock.patch.object(pi, "ffplay", return_value=""):
+                mock.patch.object(pi, "ffplay", return_value=""), \
+                mock.patch.object(pi, "disponible", return_value=True):
             ed = app.abrir_editor_video()
             self.assertTrue(ed.ventana.bind("<space>"))
             self.assertTrue(ed.ventana.bind("<Left>"))
@@ -8372,7 +8376,8 @@ class PruebaExtrasApp(BaseConFalsos):
         ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
                 mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
                 mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
-                mock.patch.object(pi, "ffplay", return_value=""):
+                mock.patch.object(pi, "ffplay", return_value=""), \
+                mock.patch.object(pi, "disponible", return_value=True):
             ed = app.abrir_editor_video()
             self.assertTrue(
                 self._esperar_hasta(lambda: ed._proxy is not None)
@@ -8495,6 +8500,7 @@ class PruebaExtrasApp(BaseConFalsos):
                 mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
                 mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
                 mock.patch.object(pi, "ffplay", return_value=""), \
+                mock.patch.object(pi, "disponible", return_value=True), \
                 mock.patch.object(
                     pi.filedialog, "asksaveasfilename",
                     return_value=str(salida),
