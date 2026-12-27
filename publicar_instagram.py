@@ -27,6 +27,7 @@ import traceback
 import urllib.parse
 import webbrowser
 import zipfile
+from collections import deque
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -2717,6 +2718,8 @@ class _EditorVideo:
         self._t0 = 0.0
         self._offset_repro = 0.0
         self._indice_repro = -1
+        self._pendientes = deque()
+        self._fin_video = False
         self._fps_proxy = float(self.FPS_VISTA)
         self._proxy = None
         self._proxy_clave = None
@@ -3628,6 +3631,8 @@ class _EditorVideo:
         self._t0 = time.monotonic()
         self._offset_repro = offset
         self._indice_repro = -1
+        self._pendientes = deque()
+        self._fin_video = False
         self._fps_proxy = float(self.FPS_VISTA)
         self._cola_fotogramas = queue.Queue(maxsize=4)
         hilo = threading.Thread(
@@ -3725,6 +3730,8 @@ class _EditorVideo:
         self._repro = False
         self._token_repro += 1
         self._querer_play = False
+        self._pendientes.clear()
+        self._fin_video = False
         proceso = self._proceso_video
         self._proceso_video = None
         if proceso is not None:
@@ -3760,9 +3767,9 @@ class _EditorVideo:
             return
         self.tiempo = min(self.fin, self.inicio + offset)
         deseado = int(transcurrido * self._fps_proxy)
-        ultimo = None
-        fin_video = False
-        while True:
+        # Keep the frames that are ahead: they are shown when their time
+        # comes. Only the frames up to «deseado» leave the buffer.
+        while len(self._pendientes) < self.FOTOGRAMAS and not self._fin_video:
             try:
                 token, indice, datos = self._cola_fotogramas.get_nowait()
             except queue.Empty:
@@ -3770,16 +3777,18 @@ class _EditorVideo:
             if token != self._token_repro:
                 continue
             if datos is None:
-                fin_video = True
+                self._fin_video = True
                 break
-            if indice <= deseado:
-                ultimo = (indice, datos)
+            self._pendientes.append((indice, datos))
+        ultimo = None
+        while self._pendientes and self._pendientes[0][0] <= deseado:
+            ultimo = self._pendientes.popleft()
         if ultimo is not None and ultimo[0] != self._indice_repro:
             self._indice_repro = ultimo[0]
             self._mostrar_rgb(ultimo[1])
         self._actualizar_textos()
         self._pintar_timeline()
-        if fin_video:
+        if self._fin_video and not self._pendientes:
             self._terminar_repro()
 
     def _terminar_repro(self):
@@ -5635,6 +5644,7 @@ class App:
                  font=(FUENTE, 8)).pack(side="left", padx=(4, 0))
         ttk.Button(
             fila_video, text="Video editor…", command=self.abrir_editor_video,
+            style="Acento.TButton",
         ).pack(side="right")
         self.var_video_inicio.trace_add("write", lambda *_: self._cambiar_corte_video())
         self.var_video_fin.trace_add("write", lambda *_: self._cambiar_corte_video())

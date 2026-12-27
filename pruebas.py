@@ -7995,9 +7995,11 @@ class PruebaExtrasApp(BaseConFalsos):
         video = self.poner_foto("clip_editor_ui.mp4")
         self.usar_fotos(video)
         self.elegir(0)
-        self.assertIsNotNone(
-            self.buscar(app.paginas["publicar"], ttk.Button, "Video editor…")
+        boton_editor = self.buscar(
+            app.paginas["publicar"], ttk.Button, "Video editor…"
         )
+        self.assertIsNotNone(boton_editor)
+        self.assertEqual(str(boton_editor.cget("style")), "Acento.TButton")
         cuadro, tira = self._archivos_editor()
         capturado = []
 
@@ -8134,6 +8136,83 @@ class PruebaExtrasApp(BaseConFalsos):
             app.var_video_fin.set("0")
             ed.cerrar()
             self.assertIsNone(app._ventana_editor_video)
+
+    def test_editor_repro_muestra_fotogramas_a_tiempo(self):
+        import queue
+        app = self.app
+        video = self.poner_foto("clip_editor_repro.mp4")
+        self.usar_fotos(video)
+        self.elegir(0)
+        cuadro, tira = self._archivos_editor()
+
+        def falso_preparar(ruta, carpeta, **kwargs):
+            destino = Path(carpeta) / "proxy.mp4"
+            destino.write_bytes(b"proxy")
+            return destino
+
+        with mock.patch.object(
+            pi, "datos_video", return_value={"duracion": 10.0, "audio": False}
+        ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
+                mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
+                mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
+                mock.patch.object(pi, "ffplay", return_value=""):
+            ed = app.abrir_editor_video()
+            self.assertTrue(self._esperar_hasta(lambda: ed._proxy is not None))
+            mostrados = []
+
+            def preparar_repro(con_final):
+                ed._repro = True
+                ed._token_repro = 5
+                ed._t0 = 100.0
+                ed._offset_repro = 0.0
+                ed._indice_repro = -1
+                ed._fps_proxy = 24.0
+                ed._pendientes = pi.deque()
+                ed._fin_video = False
+                ed._cola_fotogramas = queue.Queue(maxsize=8)
+                for indice in range(4):
+                    ed._cola_fotogramas.put((5, indice, bytes([indice]) * 12))
+                if con_final:
+                    ed._cola_fotogramas.put((5, -1, None))
+
+            def avanzar(indice):
+                instante = 100.0 + indice / 24.0 + 0.001
+                with mock.patch.object(
+                    pi.time, "monotonic", return_value=instante
+                ):
+                    ed._avanzar_repro()
+
+            with mock.patch.object(
+                ed, "_mostrar_rgb",
+                side_effect=lambda datos: mostrados.append(datos),
+            ):
+                preparar_repro(False)
+                avanzar(0)
+                self.assertEqual(mostrados, [bytes([0]) * 12])
+                self.assertEqual(len(ed._pendientes), 3)
+                ed._detener_repro()
+                self.assertEqual(len(ed._pendientes), 0)
+
+                mostrados.clear()
+                preparar_repro(True)
+                for indice in range(3):
+                    avanzar(indice)
+                self.assertEqual(
+                    mostrados,
+                    [bytes([i]) * 12 for i in range(3)],
+                )
+                self.assertTrue(ed._repro)
+                avanzar(3)
+                self.assertEqual(
+                    mostrados,
+                    [bytes([i]) * 12 for i in range(4)],
+                )
+                self.assertFalse(ed._repro)
+                self.assertAlmostEqual(ed.tiempo, ed.fin, places=3)
+            ed.cerrar()
+            self.assertTrue(self._esperar_hasta(
+                lambda: not Path(ed._carpeta_trabajo).exists()
+            ))
 
     def test_editor_tiradores_y_atajos(self):
         app = self.app
