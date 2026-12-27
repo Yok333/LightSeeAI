@@ -68,6 +68,11 @@ of the window.
   sesión guardada, la app no prueba la contraseña sola: muestra el usuario y
   la contraseña, y pide pulsar «Connect» una vez. Tampoco abre otra conexión
   mientras una conexión está en curso.
+- Espera tras un error de verificación: si Instagram pide verificar la
+  cuenta (o pide esperar), el botón «Connect» queda bloqueado 2 minutos con
+  la cuenta atrás en la línea de estado, y una pulsación durante la espera
+  no inicia sesión. Así no se hacen intentos seguidos que pongan en riesgo
+  la cuenta.
 - Auto post en segundo plano: la app instalada crea una tarea de Windows
   ("LightSeeAI AutoPost") con los días y horas del auto post de la cuenta
   activa. Windows abre la app en la bandeja a esa hora aunque estuviera

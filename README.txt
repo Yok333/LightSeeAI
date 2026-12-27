@@ -61,8 +61,9 @@ First time
 1. Type your Instagram username and password, and press "Connect".
    - If the account uses two-step verification, or Instagram sends a code to
      your email or phone, the app asks for the code in a small window.
-   - If Instagram asks to verify the account, confirm it on your phone and
-     press "Connect" again.
+   - If Instagram asks to verify the account, confirm it on your phone, wait
+     2 minutes, and press "Connect" again. After this error the app blocks
+     "Connect" for 2 minutes, so you cannot try many times in a row.
 2. The session is saved in the "datos" folder, next to the .exe. Next time
 the app opens, it connects by itself with that session: you do not type the
 password again. If Instagram rejects the old session, the app does not try

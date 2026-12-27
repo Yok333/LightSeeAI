@@ -388,6 +388,7 @@ LADO_MAX = 1.91     # 1.91:1, lo más ancho que acepta el feed
 ESPERAS_RED = (20, 60, 120)      # segundos de espera si falla la red
 ESPERAS_BLOQUEO = (300, 900)     # 5 y 15 minutos si Instagram pide esperar
 AUTO_ESPERA_FALLO = 5            # minutos antes de reintentar el auto post
+ESPERA_VERIFICACION = 120        # segundos de espera tras un error de verificacion
 
 # Colores del tema: azul marino, cian y plata, como el logo
 FONDO = "#05070f"
@@ -442,7 +443,8 @@ AYUDAS_SECCION = {
               "Pixel 8 Pro). An email from Instagram about that new "
               "session, or a code, is the app. When the app opens, it uses "
               "the saved session; it never signs in with your password by "
-              "itself.",
+              "itself. After a verification error, wait 2 minutes before "
+              "pressing Connect again.",
     "fotos": "Add the photos for this post. Drag files here or choose a "
              "folder. Each photo shows if it has its own text or if it was "
              "posted before.",
@@ -1696,6 +1698,12 @@ ERRORES_BLOQUEO = (
 _ERROR_CONEXION_IG = () if "ClientConnectionError" not in dir(errores_ig) else (
     errores_ig.ClientConnectionError,
 )
+# Errores de Instagram que piden esperar antes de intentar entrar otra vez.
+_ERRORES_ESPERA = (
+    ChallengeRequired,
+    PleaseWaitFewMinutes,
+    RateLimitError,
+)
 
 
 def mensaje_claro(error):
@@ -1707,7 +1715,8 @@ def mensaje_claro(error):
     if isinstance(error, ChallengeRequired):
         return (
             "Instagram asked to verify the account. Open Instagram on your phone, "
-            "confirm it was you, and try again."
+            f"confirm it was you, and wait {ESPERA_VERIFICACION // 60} minutes "
+            "before you press «Connect» again."
         )
     if isinstance(error, LoginRequired):
         return "The saved session is no longer valid. Press «Connect» again."
@@ -4250,6 +4259,8 @@ class App:
         self.detener = threading.Event()
         self._transporte_simple = False
         self._reto_espera = None
+        self._conectar_espera_hasta = 0.0
+        self._id_espera_conectar = None
 
         raiz.title("LightSeeAI")
         pantalla_ancho = raiz.winfo_screenwidth()
@@ -7839,7 +7850,8 @@ class App:
         for identificador in (getattr(self, "_id_cola", None),
                               getattr(self, "_id_carpeta", None),
                               getattr(self, "_id_auto", None),
-                              getattr(self, "_id_copia", None)):
+                              getattr(self, "_id_copia", None),
+                              getattr(self, "_id_espera_conectar", None)):
             if identificador:
                 try:
                     self.raiz.after_cancel(identificador)
@@ -10398,7 +10410,9 @@ class App:
             self.progreso.stop()
             self.progreso.configure(mode="determinate", value=0)
             self.boton_detener.configure(state="disabled")
-            self.boton_conectar.configure(state="normal")
+            self.boton_conectar.configure(
+                state="disabled" if self._espera_conectar_restante() else "normal"
+            )
             self.boton_exportar.configure(state="normal")
             self._actualizar_boton_publicar()
         self._mostrar_posts()
@@ -10425,6 +10439,8 @@ class App:
             ))
             self.cola.put(("error", mensaje_claro(error)))
             self.cola.put(("detalle", traceback.format_exc()))
+            if isinstance(error, _ERRORES_ESPERA):
+                self.cola.put(("espera_conectar", None))
         finally:
             self.cola.put(("libre", None))
 
@@ -14824,9 +14840,78 @@ class App:
         self.formulario_cuenta.pack(fill="x")
         self.entrada_usuario.focus_set()
 
+    def _espera_conectar_restante(self):
+        """Segundos que faltan para poder pulsar «Connect» otra vez."""
+        hasta = getattr(self, "_conectar_espera_hasta", 0.0)
+        return max(0, math.ceil(hasta - time.monotonic()))
+
+    def _iniciar_espera_conectar(self):
+        """Espera tras un error de verificacion para proteger la cuenta."""
+        self._conectar_espera_hasta = time.monotonic() + ESPERA_VERIFICACION
+        self.escribir(
+            f"Wait {ESPERA_VERIFICACION} s before you press «Connect» "
+            "again. This protects your account."
+        )
+        try:
+            self.boton_conectar.configure(state="disabled")
+        except tk.TclError:
+            pass
+        self.estado(
+            f"Wait {ESPERA_VERIFICACION} s before you press «Connect» again.",
+            AVISO,
+        )
+        self._actualizar_espera_conectar()
+
+    def _actualizar_espera_conectar(self):
+        """Baja la cuenta y vuelve a activar «Connect» al terminar."""
+        identificador = getattr(self, "_id_espera_conectar", None)
+        self._id_espera_conectar = None
+        if identificador is not None:
+            try:
+                self.raiz.after_cancel(identificador)
+            except tk.TclError:
+                pass
+        restante = self._espera_conectar_restante()
+        if restante > 0:
+            if not self.ocupado:
+                try:
+                    self.boton_conectar.configure(state="disabled")
+                    self.estado(
+                        f"Wait {restante} s before you press «Connect» "
+                        "again.",
+                        AVISO,
+                    )
+                except tk.TclError:
+                    return
+            try:
+                self._id_espera_conectar = self.raiz.after(
+                    1000, self._actualizar_espera_conectar
+                )
+            except tk.TclError:
+                self._id_espera_conectar = None
+            return
+        if not self.ocupado:
+            try:
+                self.boton_conectar.configure(state="normal")
+                self.estado("You can press «Connect» again.", AVISO)
+            except tk.TclError:
+                pass
+        self.escribir("You can press «Connect» again.")
+
     def conectar(self, codigo="", solo_sesion=False):
         if self.ocupado:
             # Ya hay una conexion en curso: no se abre otra a la vez.
+            return
+        restante = self._espera_conectar_restante()
+        if restante > 0:
+            # Error de verificacion reciente: espera antes de probar otra vez.
+            try:
+                self.estado(
+                    f"Wait {restante} s before you press «Connect» again.",
+                    AVISO,
+                )
+            except tk.TclError:
+                pass
             return
         usuario = self.entrada_usuario.get().strip()
         clave = self.entrada_clave.get()
@@ -16549,6 +16634,8 @@ class App:
                     )
             if not (oculta and valor == "caducada"):
                 messagebox.showwarning("Session", texto)
+        elif tipo == "espera_conectar":
+            self._iniciar_espera_conectar()
         elif tipo == "sesion_vencida":
             self._cambiar_cuenta()
             try:

@@ -1495,7 +1495,7 @@ class BaseConApp(unittest.TestCase):
     def _cancelar_timers(cls):
         app = cls.app
         for attr in ("_id_cola", "_id_carpeta", "_id_auto", "_id_copia",
-                     "_id_vista", "_id_ajuste_vista"):
+                     "_id_vista", "_id_ajuste_vista", "_id_espera_conectar"):
             valor = getattr(app, attr, None)
             if valor:
                 try:
@@ -1520,6 +1520,7 @@ class BaseConApp(unittest.TestCase):
                          "_ventana_collage", "_ventana_cuadricula",
                          "_ventana_voz", "_ventana_editor_video"):
             setattr(app, atributo, None)
+        app._conectar_espera_hasta = 0.0
         if getattr(app, "ocupado", False):
             app._poner_ocupado(False)
         if app.lista.get_children():
@@ -9009,6 +9010,52 @@ class PruebaExtrasApp(BaseConFalsos):
             app.conectar()
             app.conectar(solo_sesion=True)
         hilo.assert_not_called()
+
+    def test_error_de_verificacion_bloquea_connect_un_tiempo(self):
+        app = self.app
+        app.cuentas = ["ana"]
+        app.cuenta_activa = "ana"
+        pi.SESSION_FILE.write_text("{}", encoding="utf-8")
+        app.entrada_usuario.delete(0, "end")
+        app.entrada_usuario.insert(0, "ana")
+        app.entrada_clave.delete(0, "end")
+        app.entrada_clave.insert(0, "clave")
+        falso = FalsoClienteSesion(
+            "ana", error_login=pi.ChallengeRequired("verifica")
+        )
+        with mock.patch.object(app, "_nuevo_cliente", return_value=falso), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea), \
+             mock.patch.object(pi.messagebox, "showerror") as error_dialog:
+            app.conectar()
+            while not app.cola.empty():
+                tipo, dato = app.cola.get_nowait()
+                app._atender(tipo, dato)
+        self.assertTrue(error_dialog.called)
+        self.assertEqual(falso.ingresos, [("ana", "clave")])
+        self.assertGreater(app._espera_conectar_restante(), 0)
+        self.assertEqual(str(app.boton_conectar.cget("state")), "disabled")
+        self.assertIn(
+            "before you press «Connect» again",
+            str(app.etiqueta_estado.cget("text")),
+        )
+        self.assertIn(
+            "This protects your account", app.registro.get("1.0", "end")
+        )
+        # Otra pulsacion durante la espera no intenta entrar otra vez.
+        with mock.patch.object(app, "_en_hilo") as hilo:
+            app.conectar()
+        hilo.assert_not_called()
+        self.assertEqual(falso.ingresos, [("ana", "clave")])
+        # Terminada la espera, Connect vuelve a estar activo.
+        app._conectar_espera_hasta = 0.0
+        app._actualizar_espera_conectar()
+        self.assertEqual(str(app.boton_conectar.cget("state")), "normal")
+        self.assertIn(
+            "You can press «Connect» again", app.registro.get("1.0", "end")
+        )
+        with mock.patch.object(app, "_en_hilo") as hilo:
+            app.conectar()
+        hilo.assert_called_once()
 
     def test_conectar_otra_cuenta_recarga_sus_datos(self):
         app = self.app

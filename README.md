@@ -422,7 +422,10 @@ session when the app opens and never signs in again with your password by
 itself: if Instagram rejects the saved session, press **Connect** once. If
 the session expires while the app is in the tray, Windows shows a
 notification and, when you open the window, LightSeeAI goes to the account
-block and guides you to press **Connect** again.
+block and guides you to press **Connect** again. After a verification error
+(or a message from Instagram that asks you to wait), LightSeeAI blocks
+**Connect** for 2 minutes with a countdown, so you cannot try many times in a
+row.
 
 ## Build it yourself
 
