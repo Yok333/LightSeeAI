@@ -3,7 +3,7 @@
 What changed in each version of LightSeeAI. The app shows its version at the top
 of the window.
 
-## 2.9 — 2026-12-26
+## 2.9 — 2026-12-27
 
 - Ocho extras gratis, dentro de la app, sin pagos ni licencias:
 - Multi-cuenta: el paso 1 tiene "Accounts" con la lista de cuentas. Cada
