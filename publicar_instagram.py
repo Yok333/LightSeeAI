@@ -6844,16 +6844,7 @@ class App:
     def _cambiar_corte_video(self):
         """Guarda el corte y muestra en la vista previa su cuadro de inicio."""
         self._guardar_ajustes()
-        if getattr(self, "_cargando_ajustes", False):
-            return
-        try:
-            indice = self._indice_vista()
-        except (tk.TclError, AttributeError):
-            return
-        if indice is None or indice >= len(self.fotos):
-            return
-        if es_video(self.fotos[indice]):
-            self._mostrar_vista()
+        self._refrescar_vista_video()
 
     def _musica_elegida(self):
         """Nombre de la pista libre elegida, o "" si es «None»."""
@@ -6863,6 +6854,10 @@ class App:
     def _cambiar_musica(self, _evento=None):
         """Guarda la música y actualiza la vista previa del video."""
         self._guardar_ajustes()
+        self._refrescar_vista_video()
+
+    def _refrescar_vista_video(self):
+        """Redibuja la vista previa si lo que se ve es un video."""
         if getattr(self, "_cargando_ajustes", False):
             return
         try:
@@ -7506,12 +7501,16 @@ class App:
         if not self._esperar_tope():
             raise Detenido()
         total = len(fotos)
-        self._avisar("avance", f"Photo reel: {total} photo(s)...")
         parametros = getattr(self, "_reel_parametros", {}) or {}
         sub = Path(carpeta) / "reel_fotos"
         sub.mkdir(parents=True, exist_ok=True)
         listas = []
-        for ruta in fotos:
+        for numero, ruta in enumerate(fotos, start=1):
+            if self.detener.is_set():
+                raise Detenido()
+            self._avisar(
+                "avance", f"Photo reel: photo {numero} of {total}..."
+            )
             self._avisar("log", f"Preparing {Path(ruta).name}...")
             datos = parametros.get(ruta) or self._parametros_foto(ruta)
             listas.append(
@@ -7519,17 +7518,18 @@ class App:
                     ruta, sub, borde, firma, posicion, estilo, **datos
                 )
             )
+        self._avisar("avance", f"Photo reel: joining {total} photo(s)...")
         self._avisar(
             "log", f"Making the photo reel with {total} photo(s)..."
         )
-        musica = ruta_musica(
-            getattr(self, "_video_musica", "")
-        ) or ""
+        musica = ruta_musica(getattr(self, "_video_musica", ""))
         archivo = preparar_reel_fotos(
             listas, carpeta, musica=musica,
             fondo=getattr(self, "_reel_fondo", "#000000"),
             segundos=SEGUNDOS_FOTO_REEL,
         )
+        if self.detener.is_set():
+            raise Detenido()
         self._avisar("log", "Posting the photo reel...")
         resultado = self._intentar(
             lambda: self.cliente.clip_upload(archivo, texto),
@@ -13705,12 +13705,13 @@ class App:
                     "or choose another destination.",
                 )
                 return
-            if len(fotos) * SEGUNDOS_FOTO_REEL > 90:
+            max_fotos = int(90 // SEGUNDOS_FOTO_REEL)
+            if len(fotos) > max_fotos:
                 messagebox.showinfo(
                     "Photo reel",
                     "Instagram Reels take up to 90 seconds. With "
-                    f"{SEGUNDOS_FOTO_REEL:g} seconds each, choose 30 photos "
-                    "or less, or another destination.",
+                    f"{SEGUNDOS_FOTO_REEL:g} seconds each, choose "
+                    f"{max_fotos} photos or less, or another destination.",
                 )
                 return
         posicion = self._posicion()

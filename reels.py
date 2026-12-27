@@ -90,6 +90,35 @@ def ruta_musica(nombre):
     return ""
 
 
+def _fondo_rgb(fondo):
+    """Frame colour as (hex without #, (r, g, b)); black if not valid."""
+    color = str(fondo or "#000000").strip().lstrip("#")
+    try:
+        if len(color) != 6:
+            raise ValueError
+        rgb = tuple(int(color[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return "000000", (0, 0, 0)
+    return color, rgb
+
+
+def _fade_salida(total):
+    """afade filter that lowers the music at the end, or ""."""
+    if total and total > 2.0:
+        return f"afade=t=out:st={max(0.0, total - 1.5):.3f}:d=1.5"
+    return ""
+
+
+def _nuevo_mp4(carpeta, base):
+    """Free path ``carpeta/base.mp4``; adds _1, _2... if it already exists."""
+    destino = carpeta / (base + ".mp4")
+    numero = 1
+    while destino.exists():
+        destino = carpeta / (base + f"_{numero}.mp4")
+        numero += 1
+    return destino
+
+
 def carpeta_bin():
     """Folder where LightSeeAI keeps its own ffmpeg.exe."""
     ruta = os.environ.get("LIGHTSEEAI_BIN", "").strip()
@@ -285,9 +314,8 @@ def fotograma(ruta, segundo=0.0):
 
 def _filtro_audio(con_audio, idx_video, idx_musica, total=0.0):
     """Audio filter: free music, mixed with the video sound if it has one."""
-    fade = ""
-    if total and total > 2.0:
-        fade = f",afade=t=out:st={max(0.0, total - 1.5):.3f}:d=1.5"
+    fade = _fade_salida(total)
+    fade = f",{fade}" if fade else ""
     if con_audio:
         return (
             f"[{idx_video}:a]volume={VOLUMEN_ORIGINAL:g}[orig];"
@@ -383,18 +411,15 @@ def _preparar_cuadros(origen, destino, overlay, color, inicio, largo, cuadro,
             f"pad={ANCHO_REEL}:{ALTO_REEL}:(ow-iw)/2:(oh-ih)/2:"
             f"color=0x{color}[base]"
         )
-        idx_musica = None
         if overlay:
-            idx_musica = 3 if musica else None
             orden += ["-i", str(overlay)]
             filtro += ";[base][2:v]overlay=0:0:format=auto,format=yuv420p[v]"
         else:
-            idx_musica = 2 if musica else None
             filtro += ";[base]format=yuv420p[v]"
         if musica:
             orden += ["-stream_loop", "-1", "-i", str(musica)]
             filtro += ";" + _filtro_audio(
-                tiene_audio, 1, idx_musica, total
+                tiene_audio, 1, 3 if overlay else 2, total
             )
         orden += ["-filter_complex", filtro, "-map", "[v]"]
         if musica:
@@ -403,7 +428,7 @@ def _preparar_cuadros(origen, destino, overlay, color, inicio, largo, cuadro,
             orden += ["-map", "1:a?"]
         if total > 0:
             orden += ["-t", f"{total:.3f}"]
-        elif not musica:
+        else:
             orden += ["-shortest"]
         orden += [
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
@@ -483,14 +508,8 @@ def preparar_video(origen, carpeta, overlay=None, fondo="#ffffff", desde=0.0,
     origen = Path(str(origen))
     carpeta = Path(carpeta)
     carpeta.mkdir(parents=True, exist_ok=True)
-    destino = carpeta / (origen.stem + ".mp4")
-    numero = 1
-    while destino.exists():
-        destino = carpeta / (origen.stem + f"_{numero}.mp4")
-        numero += 1
-    color = str(fondo or "#000000").strip().lstrip("#")
-    if len(color) != 6:
-        color = "000000"
+    destino = _nuevo_mp4(carpeta, origen.stem)
+    color, _rgb = _fondo_rgb(fondo)
     try:
         inicio = max(0.0, float(desde or 0.0))
     except (TypeError, ValueError):
@@ -595,21 +614,10 @@ def preparar_reel_fotos(imagenes, carpeta, musica="", fondo="#000000",
     except (TypeError, ValueError):
         segundos = SEGUNDOS_FOTO_REEL
     ruta_mus = ruta_musica(musica)
-    color = str(fondo or "#000000").strip().lstrip("#")
-    if len(color) != 6:
-        color = "000000"
-    try:
-        rgb = tuple(int(color[i:i + 2], 16) for i in (0, 2, 4))
-    except ValueError:
-        rgb = (0, 0, 0)
-        color = "000000"
+    color, rgb = _fondo_rgb(fondo)
     carpeta = Path(carpeta)
     carpeta.mkdir(parents=True, exist_ok=True)
-    destino = carpeta / "reel_fotos.mp4"
-    numero = 1
-    while destino.exists():
-        destino = carpeta / f"reel_fotos_{numero}.mp4"
-        numero += 1
+    destino = _nuevo_mp4(carpeta, "reel_fotos")
     temporal = Path(tempfile.mkdtemp(prefix="lightseeai_reel_"))
     try:
         lineas = []
@@ -626,9 +634,8 @@ def preparar_reel_fotos(imagenes, carpeta, musica="", fondo="#000000",
             ruta_txt = str(cuadro).replace("\\", "/").replace("'", "'\\''")
             lineas.append(f"file '{ruta_txt}'")
             lineas.append(f"duration {segundos:.3f}")
-        ultimo = temporal / f"cuadro_{len(fotos) - 1:03d}.jpg"
-        ruta_txt = str(ultimo).replace("\\", "/").replace("'", "'\\''")
-        lineas.append(f"file '{ruta_txt}'")
+        # The concat demuxer needs the last file again to keep its duration.
+        lineas.append(lineas[-2])
         lista = temporal / "lista.txt"
         lista.write_text("\n".join(lineas) + "\n", encoding="utf-8")
         total = segundos * len(fotos)
@@ -644,11 +651,9 @@ def preparar_reel_fotos(imagenes, carpeta, musica="", fondo="#000000",
         ]
         if ruta_mus:
             orden += ["-map", "1:a", "-c:a", "aac", "-b:a", "128k"]
-            if total > 2.0:
-                orden += [
-                    "-af",
-                    f"afade=t=out:st={max(0.0, total - 1.5):.3f}:d=1.5",
-                ]
+            fade = _fade_salida(total)
+            if fade:
+                orden += ["-af", fade]
         orden += [
             "-t", f"{total:.3f}",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
