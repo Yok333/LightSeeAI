@@ -87,9 +87,10 @@ from extras import (
     resumen_posts,
 )
 from reels import (
-    ALTO_REEL, ANCHO_REEL, EXTENSIONES_VIDEO, SEGUNDOS_FOTO_REEL,
-    datos_video, disponible, es_video, fotograma, instalar_ffmpeg,
-    pistas_musica, preparar_reel_fotos, preparar_video, ruta_musica,
+    ALTO_REEL, ANCHO_REEL, BANDERA, EXTENSIONES_VIDEO, SEGUNDOS_FOTO_REEL,
+    datos_video, disponible, es_video, ffmpeg as hallar_ffmpeg, ffplay,
+    fotograma, instalar_ffmpeg, pistas_musica, preparar_reel_fotos,
+    preparar_video, ruta_musica, tira_fotogramas,
 )
 
 try:  # Icono en la bandeja del sistema, junto al reloj
@@ -2678,6 +2679,1310 @@ def pedir_bandeja(argumentos):
     return "--tray" in [str(arg).lower() for arg in argumentos]
 
 
+class _EditorVideo:
+    """Video editor window: frame strip, player, volumes and Export."""
+
+    ANCHO_VISTA = 234
+    ALTO_VISTA = 416
+    ANCHO_TIRA = 768
+    ALTO_TIRA = 72
+    ALTO_LIENZO = 104
+    FOTOGRAMAS = 12
+    MIN_CORTE = 0.2
+    FPS_VISTA = 24
+    CAMPOS_TEXTO = (
+        "TEntry", "Entry", "TCombobox", "Combobox", "TScale", "Scale",
+        "TSpinbox", "Spinbox", "Text", "Listbox",
+    )
+    CAMPOS_BOTON = ("TButton", "Button", "TCheckbutton", "Checkbutton")
+
+    def __init__(self, app, ruta):
+        self.app = app
+        self.ruta = str(ruta)
+        self.duracion = 0.0
+        self.inicio = 0.0
+        self.fin = 0.0
+        self.tiempo = 0.0
+        self._cerrado = False
+        self._arrastre = ""
+        self._repro = False
+        self._querer_play = False
+        self._token_repro = 0
+        self._hilo_repro = None
+        self._proxy_hilo = None
+        self._hilo_tira = None
+        self._proceso_video = None
+        self._sonido_actual = None
+        self._cola_fotogramas = queue.Queue(maxsize=4)
+        self._t0 = 0.0
+        self._offset_repro = 0.0
+        self._indice_repro = -1
+        self._fps_proxy = float(self.FPS_VISTA)
+        self._proxy = None
+        self._proxy_clave = None
+        self._proxy_pedida = None
+        self._proxy_token = 0
+        self._proxy_carpeta = ""
+        self._proxy_carpetas = []
+        self._resultados = queue.Queue()
+        self._pista = None
+        self._exportando = False
+        self._hilo_export = None
+        self._id_latido = None
+        self._id_volumen = None
+        self._id_pintar = None
+        self._foto_vista = None
+        self._foto_tira = None
+        self._imagen_actual = None
+
+        datos = datos_video(self.ruta) or {}
+        self.datos = datos
+        try:
+            self.duracion = max(0.0, float(datos.get("duracion") or 0.0))
+        except (TypeError, ValueError):
+            self.duracion = 0.0
+        self.audio = bool(datos.get("audio"))
+        self._minimo = (
+            min(self.MIN_CORTE, self.duracion) if self.duracion > 0 else 0.0
+        )
+        inicio, fin = app._leer_corte_video()
+        self.inicio, self.fin = self._normalizar_corte(inicio, fin)
+        self.tiempo = self.inicio
+        self._carpeta_trabajo = self._carpeta_nueva("lightseeai_editor_")
+
+        self.ventana, marco = app._ventana_secundaria("Video editor")
+        self.ventana.protocol("WM_DELETE_WINDOW", self.cerrar)
+        self._construir(marco)
+        self._atajos()
+        self._pintar_timeline()
+        self._actualizar_textos()
+        self._pedir_tira()
+        self._pedir_proxy()
+        self._pintar_fotograma()
+        try:
+            self.ventana.grab_set()
+        except tk.TclError:
+            pass
+        self._programar_latido()
+
+    @staticmethod
+    def _carpeta_nueva(prefijo, dentro=None):
+        return str(Path(tempfile.mkdtemp(prefix=prefijo, dir=dentro)))
+
+    def viva(self):
+        """True si la ventana sigue abierta."""
+        try:
+            return bool(self.ventana.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def alzar(self):
+        """Pone la ventana delante."""
+        try:
+            self.ventana.deiconify()
+            self.ventana.lift()
+            self.ventana.focus_force()
+        except tk.TclError:
+            pass
+
+    @staticmethod
+    def _texto_seg(valor):
+        return f"{round(float(valor), 2):g}"
+
+    @staticmethod
+    def _formato_tiempo(seg):
+        total = max(0, int(round(seg)))
+        horas, resto = divmod(total, 3600)
+        minutos, segundos = divmod(resto, 60)
+        if horas:
+            return f"{horas}:{minutos:02d}:{segundos:02d}"
+        return f"{minutos}:{segundos:02d}"
+
+    def _normalizar_corte(self, inicio, fin):
+        dur = self.duracion
+        if dur <= 0:
+            return 0.0, 0.0
+        minimo = self._minimo
+        try:
+            ini = float(inicio or 0.0)
+        except (TypeError, ValueError):
+            ini = 0.0
+        ini = min(max(0.0, ini), dur)
+        try:
+            f = float(fin or 0.0)
+        except (TypeError, ValueError):
+            f = 0.0
+        if f <= 0 or f >= dur or f <= ini:
+            f = dur
+        if f - ini < minimo:
+            ini = max(0.0, min(ini, dur - minimo))
+            f = min(dur, ini + minimo)
+        return ini, f
+
+    def _leer_vol(self, variable, defecto):
+        try:
+            valor = variable.get()
+        except (tk.TclError, ValueError):
+            valor = defecto
+        return self.app._volumen_ajuste(valor, defecto)
+
+    def _construir(self, marco):
+        cuerpo = tk.Frame(marco, bg=TARJETA)
+        cuerpo.grid(row=2, column=0, sticky="nsew")
+        cuerpo.columnconfigure(1, weight=1)
+
+        izq = tk.Frame(cuerpo, bg=TARJETA)
+        izq.grid(row=0, column=0, sticky="n", padx=(0, 14))
+        self.lienzo_vista = tk.Canvas(
+            izq, width=self.ANCHO_VISTA, height=self.ALTO_VISTA,
+            bg=TARJETA_ALT, highlightthickness=1, highlightbackground=BORDE,
+            bd=0,
+        )
+        self.lienzo_vista.pack()
+        self.etiqueta_tiempo = tk.Label(
+            izq, text="", bg=TARJETA, fg=TEXTO, font=(FUENTE, 9), anchor="w",
+        )
+        self.etiqueta_tiempo.pack(fill="x", pady=(8, 0))
+        fila_play = tk.Frame(izq, bg=TARJETA)
+        fila_play.pack(fill="x", pady=(6, 0))
+        self.boton_play = ttk.Button(
+            fila_play, text="Play", style="Acento.TButton",
+            command=self.alternar_reproduccion,
+        )
+        self.boton_play.pack(side="left")
+        self.etiqueta_estado = tk.Label(
+            fila_play, text="", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 8), anchor="w", justify="left", wraplength=150,
+        )
+        self.etiqueta_estado.pack(side="left", padx=(8, 0))
+        tk.Label(
+            izq,
+            text="Space: play / pause · ← →: 0.1 s · Shift+← →: 1 s\n"
+                 "I: cut start · O: cut end",
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 8),
+            justify="left", anchor="w",
+        ).pack(fill="x", pady=(8, 0))
+
+        der = tk.Frame(cuerpo, bg=TARJETA)
+        der.grid(row=0, column=1, sticky="nw")
+        self.lienzo_tira = tk.Canvas(
+            der, width=self.ANCHO_TIRA, height=self.ALTO_LIENZO,
+            bg=TARJETA_ALT, highlightthickness=1, highlightbackground=BORDE,
+            bd=0, cursor="hand2",
+        )
+        self.lienzo_tira.pack(anchor="w")
+        self.lienzo_tira.bind("<ButtonPress-1>", self._pulsar_tira)
+        self.lienzo_tira.bind("<B1-Motion>", self._mover_tira)
+        self.lienzo_tira.bind("<ButtonRelease-1>", self._soltar_tira)
+        self.etiqueta_corte = tk.Label(
+            der, text="", bg=TARJETA, fg=TEXTO, font=(FUENTE, 9), anchor="w",
+        )
+        self.etiqueta_corte.pack(fill="x", pady=(8, 0))
+
+        nombres = ["None"] + [nombre for nombre, _ruta in pistas_musica()]
+        fila_mus = tk.Frame(der, bg=TARJETA)
+        fila_mus.pack(fill="x", pady=(10, 0))
+        tk.Label(
+            fila_mus, text="Music", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 9),
+        ).pack(side="left")
+        actual = str(self.app.var_musica.get() or "None")
+        self.var_musica = tk.StringVar(
+            value=actual if actual in nombres else "None"
+        )
+        self.combo_musica = ttk.Combobox(
+            fila_mus, textvariable=self.var_musica, state="readonly",
+            width=16, values=nombres,
+        )
+        self.combo_musica.pack(side="left", padx=(8, 0))
+        self.combo_musica.bind("<<ComboboxSelected>>", self._cambiar_musica)
+        self.boton_pista = ttk.Button(
+            fila_mus, text="Play track", command=self.alternar_pista,
+        )
+        self.boton_pista.pack(side="left", padx=(8, 0))
+        if not self._musica():
+            self.boton_pista.state(["disabled"])
+
+        fila_vol = tk.Frame(der, bg=TARJETA)
+        fila_vol.pack(fill="x", pady=(10, 0))
+        self.var_vol_musica = tk.IntVar(value=self._leer_vol(
+            self.app.var_vol_musica, 100
+        ))
+        self.var_vol_original = tk.IntVar(value=self._leer_vol(
+            self.app.var_vol_original, 50
+        ))
+        tk.Label(
+            fila_vol, text="Music volume", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 9),
+        ).pack(side="left")
+        self.escala_musica = self._escala_volumen(
+            fila_vol, self.var_vol_musica
+        )
+        self.escala_musica.pack(side="left", padx=(8, 6))
+        self.etiqueta_vol_musica = tk.Label(
+            fila_vol, text=f"{self.var_vol_musica.get()}%", bg=TARJETA,
+            fg=TEXTO_SUAVE, width=5, anchor="w", font=(FUENTE, 8),
+        )
+        self.etiqueta_vol_musica.pack(side="left")
+        tk.Label(
+            fila_vol, text="Original volume", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 9),
+        ).pack(side="left", padx=(14, 0))
+        self.escala_original = self._escala_volumen(
+            fila_vol, self.var_vol_original
+        )
+        self.escala_original.pack(side="left", padx=(8, 6))
+        self.etiqueta_vol_original = tk.Label(
+            fila_vol, text=(
+                f"{self.var_vol_original.get()}%" if self.audio
+                else "no sound"
+            ),
+            bg=TARJETA, fg=TEXTO_SUAVE, width=7, anchor="w",
+            font=(FUENTE, 8),
+        )
+        self.etiqueta_vol_original.pack(side="left")
+        if not self.audio:
+            self.escala_original.configure(state="disabled")
+
+        fila_exp = tk.Frame(der, bg=TARJETA)
+        fila_exp.pack(fill="x", pady=(14, 0))
+        self.boton_export = ttk.Button(
+            fila_exp, text="Export", style="Acento.TButton",
+            command=self.exportar,
+        )
+        self.boton_export.pack(side="left")
+        ttk.Button(
+            fila_exp, text="Close", command=self.cerrar,
+        ).pack(side="right")
+        tk.Label(
+            fila_exp,
+            text="Export saves a 1080 × 1920 Reel with this cut, "
+                 "music and volumes.",
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 8),
+            justify="left", wraplength=380,
+        ).pack(side="left", padx=(10, 0))
+
+    def _escala_volumen(self, padre, variable):
+        return tk.Scale(
+            padre, from_=0, to=100, orient="horizontal", variable=variable,
+            showvalue=0, length=150, width=12, sliderlength=18,
+            sliderrelief="flat", bg=ACENTO_CLARO, fg=TEXTO,
+            troughcolor="#060d18", bd=0, highlightthickness=0,
+            activebackground=ACENTO_CLARO, command=self._mover_volumen,
+        )
+
+    def _atajos(self):
+        ventana = self.ventana
+        ventana.bind("<space>", self._atajo_play)
+        ventana.bind("<Left>", lambda e: self._atajo_mover(e, -0.1))
+        ventana.bind("<Right>", lambda e: self._atajo_mover(e, 0.1))
+        ventana.bind("<Shift-Left>", lambda e: self._atajo_mover(e, -1.0))
+        ventana.bind("<Shift-Right>", lambda e: self._atajo_mover(e, 1.0))
+        for tecla in ("<KeyPress-i>", "<KeyPress-I>"):
+            ventana.bind(tecla, self._atajo_inicio)
+        for tecla in ("<KeyPress-o>", "<KeyPress-O>"):
+            ventana.bind(tecla, self._atajo_fin)
+        ventana.bind("<Escape>", self._atajo_cerrar)
+
+    def _clase_foco(self, evento=None):
+        try:
+            if evento is not None and evento.widget is not None:
+                foco = evento.widget.winfo_toplevel().focus_get()
+            else:
+                foco = self.ventana.focus_get()
+            return str(foco.winfo_class()) if foco is not None else ""
+        except (KeyError, tk.TclError):
+            return ""
+
+    def _atajo_play(self, evento=None):
+        if self._clase_foco(evento) in (
+            self.CAMPOS_TEXTO + self.CAMPOS_BOTON
+        ):
+            return None
+        self.alternar_reproduccion()
+        return "break"
+
+    def _atajo_mover(self, evento, delta):
+        if self._clase_foco(evento) in self.CAMPOS_TEXTO:
+            return None
+        self.mover(delta)
+        return "break"
+
+    def _atajo_inicio(self, evento=None):
+        if self._clase_foco(evento) in self.CAMPOS_TEXTO:
+            return None
+        self.marcar_inicio()
+        return "break"
+
+    def _atajo_fin(self, evento=None):
+        if self._clase_foco(evento) in self.CAMPOS_TEXTO:
+            return None
+        self.marcar_fin()
+        return "break"
+
+    def _atajo_cerrar(self, _evento=None):
+        self.cerrar()
+        return "break"
+
+    def _x(self, tiempo):
+        if self.duracion <= 0:
+            return 0.0
+        return max(
+            0.0,
+            min(self.ANCHO_TIRA, tiempo / self.duracion * self.ANCHO_TIRA),
+        )
+
+    def _t(self, x):
+        if self.duracion <= 0:
+            return 0.0
+        return max(0.0, min(self.duracion, x / self.ANCHO_TIRA * self.duracion))
+
+    def _pintar_timeline(self):
+        if not self.viva():
+            return
+        lienzo = self.lienzo_tira
+        lienzo.delete("all")
+        alto = self.ALTO_TIRA
+        if self._foto_tira is not None:
+            lienzo.create_image(0, 0, image=self._foto_tira, anchor="nw")
+        else:
+            lienzo.create_text(
+                self.ANCHO_TIRA // 2, alto // 2, text="Loading frames…",
+                fill=TEXTO_SUAVE, font=(FUENTE, 8),
+            )
+        xi, xf = self._x(self.inicio), self._x(self.fin)
+        for x0, x1 in ((0, xi), (xf, self.ANCHO_TIRA)):
+            if x1 - x0 > 0.5:
+                lienzo.create_rectangle(
+                    x0, 0, x1, alto, fill="#000000", stipple="gray50",
+                    outline="",
+                )
+        lienzo.create_rectangle(xi, 1, xf, alto - 1, outline=CIAN, width=2)
+        for x in range(0, self.ANCHO_TIRA + 1, 48):
+            lienzo.create_line(x, alto, x, alto + 4, fill=BORDE)
+        for indice, fraccion in enumerate((0, 0.25, 0.5, 0.75, 1)):
+            x = fraccion * self.ANCHO_TIRA
+            tiempo = fraccion * self.duracion
+            anclaje = (
+                "nw" if indice == 0 else ("ne" if indice == 4 else "n")
+            )
+            dx = 2 if indice == 0 else (-2 if indice == 4 else 0)
+            lienzo.create_text(
+                x + dx, alto + 6, text=self._formato_tiempo(tiempo),
+                fill=TEXTO_SUAVE, font=(FUENTE, 8), anchor=anclaje,
+            )
+        for posicion in (self.inicio, self.fin):
+            cx = min(max(self._x(posicion), 5), self.ANCHO_TIRA - 5)
+            lienzo.create_rectangle(
+                cx - 4, 10, cx + 4, alto - 10, fill=CIAN, outline="",
+            )
+            lienzo.create_line(cx - 1, 16, cx - 1, alto - 16, fill=ACENTO_TEXTO)
+            lienzo.create_line(cx + 2, 16, cx + 2, alto - 16, fill=ACENTO_TEXTO)
+        xp = self._x(self.tiempo)
+        lienzo.create_line(xp, 0, xp, alto + 4, fill="#ffd166", width=2)
+
+    def _actualizar_textos(self):
+        if not self.viva():
+            return
+        self.etiqueta_tiempo.configure(
+            text=f"{self._texto_seg(self.tiempo)} s / "
+                 f"{self._texto_seg(self.duracion)} s"
+        )
+        largo = max(0.0, self.fin - self.inicio)
+        texto = (
+            f"Start {self._texto_seg(self.inicio)} s · "
+            f"End {self._texto_seg(self.fin)} s · "
+            f"Cut {self._texto_seg(largo)} s"
+        )
+        if largo > 90:
+            texto += "  (longer than 90 s)"
+        self.etiqueta_corte.configure(
+            text=texto, fg=AVISO if largo > 90 else TEXTO
+        )
+        self.boton_play.configure(text="Pause" if self._repro else "Play")
+
+    def _pulsar_tira(self, evento):
+        if self.duracion <= 0:
+            return
+        x = self.lienzo_tira.canvasx(evento.x)
+        xi, xf = self._x(self.inicio), self._x(self.fin)
+        dist_i, dist_f = abs(x - xi), abs(x - xf)
+        if min(dist_i, dist_f) <= 10:
+            if dist_i == dist_f:
+                self._arrastre = "inicio" if x < (xi + xf) / 2 else "fin"
+            else:
+                self._arrastre = "inicio" if dist_i < dist_f else "fin"
+        else:
+            self._arrastre = "cabezal"
+        self._detener_repro()
+        if self._arrastre == "cabezal":
+            self.tiempo = self._t(x)
+            self._actualizar_textos()
+            self._pintar_timeline()
+            self._programar_pintar(0)
+
+    def _mover_tira(self, evento):
+        if not self._arrastre or self.duracion <= 0:
+            return
+        t = self._t(self.lienzo_tira.canvasx(evento.x))
+        if self._arrastre == "inicio":
+            self.inicio = max(0.0, min(t, self.fin - self._minimo))
+        elif self._arrastre == "fin":
+            self.fin = min(
+                self.duracion, max(self.inicio + self._minimo, t)
+            )
+        else:
+            self.tiempo = t
+            self._programar_pintar(120)
+        self._actualizar_textos()
+        self._pintar_timeline()
+
+    def _soltar_tira(self, _evento=None):
+        if not self._arrastre:
+            return
+        cual = self._arrastre
+        self._arrastre = ""
+        if cual in ("inicio", "fin"):
+            self._cambiar_corte()
+        elif cual == "cabezal":
+            self._programar_pintar(0)
+
+    def _aplicar_corte_app(self):
+        """Pasa el corte del editor a los campos de la ventana principal."""
+        self.app.var_video_inicio.set(self._texto_seg(self.inicio))
+        if self.duracion > 0 and self.fin >= self.duracion - 0.05:
+            self.app.var_video_fin.set("0")
+        else:
+            self.app.var_video_fin.set(self._texto_seg(self.fin))
+        self.app._guardar_ajustes()
+
+    def _cambiar_corte(self):
+        """Guarda el corte nuevo, redibuja y prepara la vista previa."""
+        if self.tiempo < self.inicio or self.tiempo > self.fin:
+            self.tiempo = self.inicio
+        self._aplicar_corte_app()
+        self._actualizar_textos()
+        self._pintar_timeline()
+        self._programar_pintar(0)
+        self._pedir_proxy()
+
+    def mover(self, delta):
+        """Mueve el cabezal ``delta`` segundos."""
+        if self.duracion <= 0:
+            return
+        self._detener_repro()
+        self.tiempo = max(
+            0.0, min(self.duracion, self.tiempo + float(delta))
+        )
+        self._actualizar_textos()
+        self._pintar_timeline()
+        self._programar_pintar(0)
+
+    def marcar_inicio(self):
+        """Tecla I: el corte empieza en el cabezal."""
+        self._detener_repro()
+        self.inicio = max(0.0, min(self.tiempo, self.fin - self._minimo))
+        self._cambiar_corte()
+
+    def marcar_fin(self):
+        """Tecla O: el corte termina en el cabezal."""
+        self._detener_repro()
+        self.fin = min(
+            self.duracion, max(self.inicio + self._minimo, self.tiempo)
+        )
+        self._cambiar_corte()
+
+    def _musica(self):
+        nombre = str(self.var_musica.get() or "None")
+        return nombre if ruta_musica(nombre) else ""
+
+    def _cambiar_musica(self, _evento=None):
+        self._parar_pista()
+        self._detener_repro()
+        nombre = str(self.var_musica.get() or "None")
+        if not ruta_musica(nombre):
+            nombre = "None"
+        self.var_musica.set(nombre)
+        self.app.var_musica.set(nombre)
+        self.app._guardar_ajustes()
+        self.app._refrescar_vista_video()
+        if self._musica():
+            self.boton_pista.state(["!disabled"])
+        else:
+            self.boton_pista.state(["disabled"])
+        self._pedir_proxy()
+
+    def alternar_pista(self):
+        """Play track: suena la pista libre sola; otra vez, se para."""
+        if self._pista is not None:
+            self._parar_pista()
+            return
+        nombre = self._musica()
+        ruta = ruta_musica(nombre) if nombre else ""
+        if not ruta:
+            return
+        programa = ffplay()
+        if not programa:
+            messagebox.showinfo(
+                "Play track",
+                "Sound needs ffplay. Press «Download ffmpeg» in LightSeeAI, "
+                "or install ffmpeg or put ffplay.exe on the PATH.",
+            )
+            return
+        try:
+            self._pista = subprocess.Popen(
+                [programa, "-nodisp", "-autoexit", "-loglevel", "quiet", ruta],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=BANDERA if os.name == "nt" else 0,
+            )
+        except OSError:
+            self._pista = None
+            messagebox.showinfo(
+                "Play track", "The track could not be played."
+            )
+            return
+        self.boton_pista.configure(text="Stop track")
+
+    def _parar_pista(self):
+        proceso = self._pista
+        self._pista = None
+        if proceso is not None:
+            try:
+                if proceso.poll() is None:
+                    proceso.terminate()
+            except OSError:
+                pass
+        if self.viva():
+            self.boton_pista.configure(text="Play track")
+
+    def _mover_volumen(self, _valor=None):
+        if not self.viva():
+            return
+        self.etiqueta_vol_musica.configure(
+            text=f"{self._leer_vol(self.var_vol_musica, 100)}%"
+        )
+        if self.audio:
+            self.etiqueta_vol_original.configure(
+                text=f"{self._leer_vol(self.var_vol_original, 50)}%"
+            )
+        if self._id_volumen is not None:
+            try:
+                self.app.raiz.after_cancel(self._id_volumen)
+            except tk.TclError:
+                pass
+        self._id_volumen = self.app.raiz.after(350, self._aplicar_volumen)
+
+    def _aplicar_volumen(self):
+        """Pasa los volúmenes a la ventana principal y rehace la mezcla."""
+        self._id_volumen = None
+        if self._cerrado:
+            return
+        vol_m = self._leer_vol(self.var_vol_musica, 100)
+        vol_o = self._leer_vol(self.var_vol_original, 50)
+        self.app.var_vol_musica.set(vol_m)
+        if self.audio:
+            self.app.var_vol_original.set(vol_o)
+        self.app._guardar_ajustes()
+        self._pedir_proxy()
+
+    def _aspecto(self):
+        app = self.app
+        try:
+            borde = bool(app.var_borde.get())
+        except tk.TclError:
+            borde = False
+        try:
+            firma = (
+                app.entrada_firma.get().strip() if app.var_firma.get() else ""
+            )
+        except tk.TclError:
+            firma = ""
+        try:
+            posicion = app._posicion()
+        except tk.TclError:
+            posicion = "abajo_derecha"
+        try:
+            estilo = dict(app._estilo_firma())
+        except tk.TclError:
+            estilo = {}
+        try:
+            marco = {
+                "tipo": marco_efectivo(
+                    app.var_marco_tipo.get(), app.var_polaroid.get()
+                ),
+                "grosor": app._grosor_marco(),
+                "color": app._color_borde(),
+            }
+        except tk.TclError:
+            marco = {}
+        try:
+            parametros = copy.deepcopy(app._transformacion(self.ruta))
+        except Exception:  # noqa: BLE001 - sin edición si falla
+            parametros = normalizar_edicion({})
+        return {
+            "borde": borde, "firma": firma, "posicion": posicion,
+            "estilo": estilo, "marco": marco, "parametros": parametros,
+        }
+
+    def _clave_proxy(self):
+        aspecto = self._aspecto()
+        try:
+            sello = Path(self.ruta).stat().st_mtime_ns
+        except OSError:
+            sello = 0
+        return (
+            self.ruta, sello, round(self.inicio, 3), round(self.fin, 3),
+            self._musica(), self._leer_vol(self.var_vol_musica, 100),
+            self._leer_vol(self.var_vol_original, 50),
+            json.dumps(aspecto, sort_keys=True, default=str),
+        )
+
+    def _limpiar_trabajo(self):
+        """Borra la carpeta de trabajo si el editor ya se cerró."""
+        if self._cerrado:
+            shutil.rmtree(self._carpeta_trabajo, ignore_errors=True)
+
+    def _pedir_proxy(self):
+        if self._cerrado or self.duracion <= 0:
+            return
+        clave = self._clave_proxy()
+        if clave == self._proxy_pedida:
+            return
+        self._proxy_pedida = clave
+        self._proxy_token += 1
+        token = self._proxy_token
+        aspecto = self._aspecto()
+        datos = {
+            "ruta": self.ruta, "inicio": self.inicio, "fin": self.fin,
+            "musica": self._musica(),
+            "vol_musica": self._leer_vol(self.var_vol_musica, 100) / 100.0,
+            "vol_original": (
+                self._leer_vol(self.var_vol_original, 50) / 100.0
+                if self.audio else 0.5
+            ),
+            "aspecto": aspecto,
+        }
+        self.etiqueta_estado.configure(text="Preparing preview…")
+        hilo = threading.Thread(
+            target=self._hilo_proxy, args=(token, clave, datos), daemon=True,
+        )
+        self._proxy_hilo = hilo
+        hilo.start()
+
+    def _hilo_proxy(self, token, clave, datos):
+        carpeta = None
+        try:
+            carpeta = Path(self._carpeta_nueva(
+                "lightseeai_proxy_", dentro=self._carpeta_trabajo
+            ))
+            self._proxy_carpetas.append(str(carpeta))
+            aspecto = datos["aspecto"]
+            overlay, color = self.app._overlay_video(
+                aspecto["borde"], aspecto["firma"], aspecto["posicion"],
+                aspecto["estilo"], carpeta, marco=aspecto["marco"],
+            )
+            parametros = aspecto["parametros"] or {}
+            cuadro = None
+            giro = 0
+            if edicion_video_activa(parametros):
+                giro = (
+                    int(normalizar_edicion(parametros).get("giro") or 0) % 360
+                )
+                cuadro = (
+                    lambda imagen, p=parametros: editar_cuadro_video(imagen, p)
+                )
+            musica = ruta_musica(datos["musica"]) or ""
+            archivo = preparar_video(
+                datos["ruta"], carpeta, overlay=overlay, fondo=color,
+                desde=datos["inicio"], hasta=datos["fin"], cuadro=cuadro,
+                giro=giro, musica=musica,
+                volumen_musica=datos["vol_musica"],
+                volumen_original=datos["vol_original"],
+                tamano=(self.ANCHO_VISTA, self.ALTO_VISTA),
+                fps=self.FPS_VISTA,
+            )
+            if self._cerrado or token != self._proxy_token:
+                shutil.rmtree(carpeta, ignore_errors=True)
+                self._limpiar_trabajo()
+                return
+            self._resultados.put(
+                ("proxy", token, clave, str(archivo), str(carpeta))
+            )
+        except Exception as error:  # noqa: BLE001 - se muestra en el editor
+            if carpeta is not None:
+                shutil.rmtree(carpeta, ignore_errors=True)
+            self._limpiar_trabajo()
+            if not self._cerrado and token == self._proxy_token:
+                self._resultados.put(
+                    ("error_proxy", token, clave, mensaje_claro(error))
+                )
+
+    def _pedir_tira(self):
+        def tarea():
+            try:
+                ruta = tira_fotogramas(
+                    self.ruta, self.FOTOGRAMAS, self.ALTO_TIRA,
+                    self.ANCHO_TIRA // self.FOTOGRAMAS,
+                )
+            except Exception:  # noqa: BLE001 - la tira es opcional
+                ruta = None
+            if not self._cerrado:
+                self._resultados.put(("tira", str(ruta) if ruta else ""))
+        hilo = threading.Thread(target=tarea, daemon=True)
+        self._hilo_tira = hilo
+        hilo.start()
+
+    def _cargar_tira(self, ruta):
+        if not ruta:
+            return
+        try:
+            with Image.open(ruta) as abierta:
+                imagen = abierta.convert("RGB")
+        except (OSError, UnidentifiedImageError):
+            return
+        self._foto_tira = ImageTk.PhotoImage(imagen)
+        self._pintar_timeline()
+
+    def _atender_resultado(self):
+        while True:
+            try:
+                resultado = self._resultados.get_nowait()
+            except queue.Empty:
+                break
+            if not isinstance(resultado, tuple) or not resultado:
+                continue
+            tipo = resultado[0]
+            if tipo == "tira":
+                self._cargar_tira(resultado[1])
+            elif tipo == "proxy":
+                _, token, clave, archivo, carpeta = resultado
+                if (self._cerrado or token != self._proxy_token
+                        or clave != self._proxy_pedida):
+                    shutil.rmtree(carpeta, ignore_errors=True)
+                    continue
+                self._usar_proxy(clave, archivo, carpeta)
+            elif tipo == "error_proxy":
+                _, token, clave, error = resultado
+                if self._cerrado or token != self._proxy_token:
+                    continue
+                self._proxy = None
+                self._proxy_clave = None
+                if self._proxy_pedida == clave:
+                    self._proxy_pedida = None
+                self.etiqueta_estado.configure(
+                    text="Preview failed: " + str(error)[:80]
+                )
+                self._querer_play = False
+            elif tipo == "exportado":
+                self._export_terminado(resultado[1], resultado[2])
+
+    def _usar_proxy(self, clave, archivo, carpeta):
+        seguir = self._repro or self._querer_play
+        if self._repro:
+            self._detener_repro()
+        vieja = self._proxy_carpeta
+        self._proxy = Path(archivo)
+        self._proxy_clave = clave
+        self._proxy_carpeta = carpeta
+        if vieja and vieja != carpeta:
+            shutil.rmtree(vieja, ignore_errors=True)
+        self.etiqueta_estado.configure(
+            text="Preview ready · real mix (234 × 416)"
+        )
+        if seguir:
+            self._querer_play = False
+            self._iniciar_repro()
+        else:
+            self._programar_pintar(0)
+
+    def _programar_latido(self):
+        if self._cerrado and not self._exportando:
+            return
+        try:
+            self._id_latido = self.app.raiz.after(50, self._latido)
+        except tk.TclError:
+            self._id_latido = None
+
+    def _latido(self):
+        self._id_latido = None
+        if self._cerrado and not self._exportando:
+            return
+        if not self.viva():
+            self._cerrado = True
+            self._detener_repro()
+            self._parar_pista()
+            self._proxy_token += 1
+            return
+        self._programar_latido()
+        self._atender_resultado()
+        if not self.viva():
+            return
+        if self._pista is not None and self._pista.poll() is not None:
+            self._pista = None
+            self.boton_pista.configure(text="Play track")
+        if self._repro:
+            self._avanzar_repro()
+
+    def _programar_pintar(self, retraso=0):
+        if self._cerrado:
+            return
+        if self._id_pintar is not None:
+            try:
+                self.app.raiz.after_cancel(self._id_pintar)
+            except tk.TclError:
+                pass
+        try:
+            self._id_pintar = self.app.raiz.after(
+                max(0, int(retraso)), self._pintar_ahora
+            )
+        except tk.TclError:
+            self._id_pintar = None
+
+    def _pintar_ahora(self):
+        self._id_pintar = None
+        self._pintar_fotograma()
+
+    def _pintar_fotograma(self):
+        if self._cerrado or self._repro or self.duracion <= 0:
+            return
+        ruta_img = None
+        proxy = self._proxy
+        if (
+            proxy is not None and Path(proxy).is_file()
+            and self._proxy_clave == self._clave_proxy()
+            and self.inicio - 0.001 <= self.tiempo <= self.fin + 0.001
+        ):
+            largo = max(0.0, self.fin - self.inicio)
+            offset = min(
+                max(0.0, self.tiempo - self.inicio), max(0.0, largo - 0.05)
+            )
+            ruta_img = fotograma(proxy, offset)
+        if not ruta_img:
+            ruta_img = fotograma(self.ruta, self.tiempo)
+        if not ruta_img:
+            return
+        try:
+            with Image.open(ruta_img) as abierta:
+                imagen = abierta.convert("RGB")
+        except (OSError, UnidentifiedImageError):
+            return
+        if imagen.size != (self.ANCHO_VISTA, self.ALTO_VISTA):
+            imagen = ImageOps.fit(
+                imagen, (self.ANCHO_VISTA, self.ALTO_VISTA),
+                Image.Resampling.LANCZOS,
+            )
+        self._mostrar_imagen(imagen)
+
+    def _mostrar_imagen(self, imagen):
+        self._imagen_actual = imagen
+        self._foto_vista = ImageTk.PhotoImage(imagen)
+        self.lienzo_vista.delete("all")
+        self.lienzo_vista.create_image(
+            0, 0, image=self._foto_vista, anchor="nw"
+        )
+
+    def _mostrar_rgb(self, datos):
+        try:
+            imagen = Image.frombytes(
+                "RGB", (self.ANCHO_VISTA, self.ALTO_VISTA), datos
+            )
+        except ValueError:
+            return
+        self._mostrar_imagen(imagen)
+
+    def alternar_reproduccion(self):
+        """Play / Pause: reproduce el corte con la mezcla real."""
+        if self._repro:
+            self._detener_repro()
+            self._programar_pintar(0)
+            return
+        if self.duracion <= 0:
+            return
+        self._detener_repro()
+        self._parar_pista()
+        clave = self._clave_proxy()
+        if self._proxy is None or self._proxy_clave != clave:
+            self._querer_play = True
+            self.etiqueta_estado.configure(text="Preparing preview…")
+            if self._proxy_pedida != clave:
+                self._pedir_proxy()
+            return
+        self._iniciar_repro()
+
+    def _iniciar_repro(self):
+        self._querer_play = False
+        if self._proxy is None or not Path(self._proxy).is_file():
+            return
+        if self.tiempo < self.inicio or self.tiempo >= self.fin - 0.02:
+            self.tiempo = self.inicio
+        proxy = Path(self._proxy)
+        largo = max(0.0, self.fin - self.inicio)
+        offset = min(
+            max(0.0, self.tiempo - self.inicio), max(0.0, largo - 0.02)
+        )
+        self._parar_pista()
+        self._repro = True
+        self._token_repro += 1
+        token = self._token_repro
+        self._t0 = time.monotonic()
+        self._offset_repro = offset
+        self._indice_repro = -1
+        self._fps_proxy = float(self.FPS_VISTA)
+        self._cola_fotogramas = queue.Queue(maxsize=4)
+        hilo = threading.Thread(
+            target=self._hilo_leer,
+            args=(token, str(proxy), offset, self._cola_fotogramas),
+            daemon=True,
+        )
+        self._hilo_repro = hilo
+        hilo.start()
+        self._sonido_actual = self._lanzar_sonido(proxy, offset)
+        if self.viva():
+            self.boton_play.configure(text="Pause")
+            if not (self.audio or self._musica()):
+                texto = "Playing"
+            elif self._sonido_actual is not None:
+                texto = "Playing (real mix)"
+            else:
+                texto = "Playing without sound (ffplay not found)"
+            self.etiqueta_estado.configure(text=texto)
+
+    def _lanzar_sonido(self, proxy, offset):
+        programa = ffplay()
+        if not programa or not (self.audio or self._musica()):
+            return None
+        orden = [programa, "-nodisp", "-autoexit", "-loglevel", "quiet"]
+        if offset > 0.01:
+            orden += ["-ss", f"{offset:.3f}"]
+        orden += [str(proxy)]
+        try:
+            return subprocess.Popen(
+                orden, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=BANDERA if os.name == "nt" else 0,
+            )
+        except OSError:
+            return None
+
+    def _hilo_leer(self, token, ruta, offset, cola):
+        programa = hallar_ffmpeg()
+        if not programa:
+            try:
+                cola.put((token, -1, None), timeout=0.2)
+            except queue.Full:
+                pass
+            return
+        tamano = self.ANCHO_VISTA * self.ALTO_VISTA * 3
+        orden = [programa, "-hide_banner", "-loglevel", "error"]
+        if offset > 0.01:
+            orden += ["-ss", f"{offset:.3f}"]
+        orden += ["-i", ruta, "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+        proceso = None
+        try:
+            proceso = subprocess.Popen(
+                orden, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                creationflags=BANDERA if os.name == "nt" else 0,
+            )
+            self._proceso_video = proceso
+            indice = 0
+            while True:
+                datos = proceso.stdout.read(tamano)
+                if not datos or len(datos) < tamano:
+                    break
+                while (not self._cerrado and self._repro
+                       and self._token_repro == token):
+                    try:
+                        cola.put((token, indice, datos), timeout=0.2)
+                        break
+                    except queue.Full:
+                        continue
+                if (self._cerrado or not self._repro
+                        or self._token_repro != token):
+                    break
+                indice += 1
+        except (OSError, ValueError):
+            pass
+        finally:
+            if proceso is not None:
+                try:
+                    if proceso.poll() is None:
+                        proceso.terminate()
+                except OSError:
+                    pass
+                try:
+                    proceso.stdout.close()
+                except (OSError, AttributeError):
+                    pass
+            try:
+                cola.put_nowait((token, -1, None))
+            except queue.Full:
+                pass
+
+    def _detener_repro(self):
+        estaba = self._repro
+        self._repro = False
+        self._token_repro += 1
+        self._querer_play = False
+        proceso = self._proceso_video
+        self._proceso_video = None
+        if proceso is not None:
+            try:
+                if proceso.poll() is None:
+                    proceso.terminate()
+            except OSError:
+                pass
+        sonido = self._sonido_actual
+        self._sonido_actual = None
+        if sonido is not None:
+            try:
+                if sonido.poll() is None:
+                    sonido.terminate()
+            except OSError:
+                pass
+        if self.viva():
+            try:
+                self.boton_play.configure(text="Play")
+                if estaba:
+                    self.etiqueta_estado.configure(
+                        text="Paused · preview ready"
+                    )
+            except tk.TclError:
+                pass
+
+    def _avanzar_repro(self):
+        transcurrido = time.monotonic() - self._t0
+        largo = max(0.0, self.fin - self.inicio)
+        offset = self._offset_repro + transcurrido
+        if offset >= largo - 0.0001:
+            self._terminar_repro()
+            return
+        self.tiempo = min(self.fin, self.inicio + offset)
+        deseado = int(transcurrido * self._fps_proxy)
+        ultimo = None
+        fin_video = False
+        while True:
+            try:
+                token, indice, datos = self._cola_fotogramas.get_nowait()
+            except queue.Empty:
+                break
+            if token != self._token_repro:
+                continue
+            if datos is None:
+                fin_video = True
+                break
+            if indice <= deseado:
+                ultimo = (indice, datos)
+        if ultimo is not None and ultimo[0] != self._indice_repro:
+            self._indice_repro = ultimo[0]
+            self._mostrar_rgb(ultimo[1])
+        self._actualizar_textos()
+        self._pintar_timeline()
+        if fin_video:
+            self._terminar_repro()
+
+    def _terminar_repro(self):
+        self.tiempo = self.fin
+        self._detener_repro()
+        if self.viva():
+            self.etiqueta_estado.configure(
+                text="Preview ready · real mix (234 × 416)"
+            )
+        self._actualizar_textos()
+        self._pintar_timeline()
+        self._programar_pintar(0)
+
+    def exportar(self):
+        """Export: pide el archivo y hace el Reel final de 1080 × 1920."""
+        if self._exportando or self.duracion <= 0:
+            return
+        self._detener_repro()
+        self._parar_pista()
+        if self._id_volumen is not None:
+            try:
+                self.app.raiz.after_cancel(self._id_volumen)
+            except tk.TclError:
+                pass
+            self._id_volumen = None
+        self._aplicar_volumen()
+        self._aplicar_corte_app()
+        nombre = Path(self.ruta).stem + "_reel.mp4"
+        destino = filedialog.asksaveasfilename(
+            parent=self.ventana, title="Export Reel", defaultextension=".mp4",
+            initialfile=nombre, filetypes=[["MP4 video", "*.mp4"]],
+        )
+        if not destino:
+            return
+        destino = str(destino)
+        if not destino.lower().endswith(".mp4"):
+            destino += ".mp4"
+        aspecto = self._aspecto()
+        datos = {
+            "ruta": self.ruta, "inicio": self.inicio, "fin": self.fin,
+            "duracion": self.duracion, "musica": self._musica(),
+            "vol_musica": self._leer_vol(self.var_vol_musica, 100) / 100.0,
+            "vol_original": (
+                self._leer_vol(self.var_vol_original, 50) / 100.0
+                if self.audio else 0.5
+            ),
+            "aspecto": aspecto, "destino": destino,
+        }
+        try:
+            carpeta = Path(self._carpeta_nueva(
+                "lightseeai_export_", dentro=self._carpeta_trabajo
+            ))
+        except OSError:
+            messagebox.showerror("Export", "The Reel could not be exported.")
+            return
+        try:
+            overlay, color = self.app._overlay_video(
+                aspecto["borde"], aspecto["firma"], aspecto["posicion"],
+                aspecto["estilo"], carpeta, marco=aspecto["marco"],
+            )
+        except Exception:  # noqa: BLE001 - el video sale sin marco
+            overlay, color = None, "#000000"
+        datos["overlay"] = overlay
+        datos["color"] = color
+        datos["carpeta"] = str(carpeta)
+        self._exportando = True
+        self.boton_export.state(["disabled"])
+        self.etiqueta_estado.configure(text="Exporting…")
+        hilo = threading.Thread(
+            target=self._hilo_exportar, args=(datos,), daemon=True
+        )
+        self._hilo_export = hilo
+        hilo.start()
+
+    def _hilo_exportar(self, datos):
+        carpeta = Path(datos["carpeta"])
+        destino = ""
+        error = ""
+        try:
+            aspecto = datos["aspecto"]
+            parametros = aspecto.get("parametros") or {}
+            cuadro = None
+            giro = 0
+            if edicion_video_activa(parametros):
+                giro = (
+                    int(normalizar_edicion(parametros).get("giro") or 0) % 360
+                )
+                cuadro = (
+                    lambda imagen, p=parametros: editar_cuadro_video(imagen, p)
+                )
+            musica = ruta_musica(datos["musica"]) or ""
+            archivo = preparar_video(
+                datos["ruta"], carpeta, overlay=datos.get("overlay"),
+                fondo=datos.get("color") or "#000000",
+                desde=datos["inicio"], hasta=datos["fin"],
+                cuadro=cuadro, giro=giro, musica=musica,
+                volumen_musica=datos["vol_musica"],
+                volumen_original=datos["vol_original"],
+            )
+            final = Path(datos["destino"])
+            final.parent.mkdir(parents=True, exist_ok=True)
+            if final.exists():
+                final.unlink()
+            shutil.move(str(archivo), str(final))
+            destino = str(final)
+        except Exception as exc:  # noqa: BLE001 - se muestra al terminar
+            error = mensaje_claro(exc) or str(exc)
+        finally:
+            shutil.rmtree(carpeta, ignore_errors=True)
+            self._limpiar_trabajo()
+        self._resultados.put(("exportado", destino, error))
+
+    def _export_terminado(self, destino, error):
+        self._exportando = False
+        self._hilo_export = None
+        if self.viva():
+            self.boton_export.state(["!disabled"])
+            self.etiqueta_estado.configure(
+                text="Exported" if destino and not error else "Preview ready"
+            )
+        if error:
+            messagebox.showerror("Export", error)
+        elif destino:
+            messagebox.showinfo("Export", f"Reel exported:\n{destino}")
+
+    def cerrar(self):
+        """Cierra el editor: aplica corte y volúmenes y refresca la vista."""
+        if self._cerrado:
+            return
+        self._aplicar_corte_app()
+        if self._id_volumen is not None:
+            try:
+                self.app.raiz.after_cancel(self._id_volumen)
+            except tk.TclError:
+                pass
+            self._id_volumen = None
+            self.app.var_vol_musica.set(
+                self._leer_vol(self.var_vol_musica, 100)
+            )
+            if self.audio:
+                self.app.var_vol_original.set(
+                    self._leer_vol(self.var_vol_original, 50)
+                )
+        self._detener_repro()
+        self._parar_pista()
+        if self._id_pintar is not None:
+            try:
+                self.app.raiz.after_cancel(self._id_pintar)
+            except tk.TclError:
+                pass
+            self._id_pintar = None
+        self._cerrado = True
+        self._proxy_token += 1
+        self._proxy_pedida = None
+        if self._id_latido is not None and not self._exportando:
+            try:
+                self.app.raiz.after_cancel(self._id_latido)
+            except tk.TclError:
+                pass
+            self._id_latido = None
+        for carpeta in list(self._proxy_carpetas) + [self._carpeta_trabajo]:
+            shutil.rmtree(carpeta, ignore_errors=True)
+        self._proxy_carpetas = []
+        try:
+            self.ventana.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            self.ventana.destroy()
+        except tk.TclError:
+            pass
+        if getattr(self.app, "_ventana_editor_video", None) is self:
+            self.app._ventana_editor_video = None
+        self.app._guardar_ajustes()
+        self.app._refrescar_vista_video()
+        if self._exportando:
+            self._programar_latido()
+        try:
+            if self._hilos_vivos():
+                self.app.raiz.after(100, self._soltar_cuando_terminen)
+        except tk.TclError:
+            pass
+
+    def _hilos_vivos(self):
+        return any(
+            hilo is not None and hilo.is_alive()
+            for hilo in (
+                self._proxy_hilo, self._hilo_repro, self._hilo_tira,
+                self._hilo_export,
+            )
+        )
+
+    def _soltar_cuando_terminen(self):
+        """Mantiene vivo el editor hasta que sus hilos acaban (en el hilo Tk)."""
+        if self._hilos_vivos():
+            try:
+                self.app.raiz.after(100, self._soltar_cuando_terminen)
+            except tk.TclError:
+                pass
+        elif self._cerrado:
+            shutil.rmtree(self._carpeta_trabajo, ignore_errors=True)
+
+
 class App:
     def __init__(self, raiz, fotos_iniciales=None):
         self.raiz = raiz
@@ -2859,6 +4164,8 @@ class App:
         self.var_video_inicio = tk.StringVar(value="0")
         self.var_video_fin = tk.StringVar(value="0")
         self.var_musica = tk.StringVar(value="None")
+        self.var_vol_musica = tk.IntVar(value=100)
+        self.var_vol_original = tk.IntVar(value=50)
         self.var_cuenta_sel = tk.StringVar(value="")
         self.var_firma_logo = tk.BooleanVar(value=False)
         self.ruta_logo_firma = ""
@@ -2910,6 +4217,7 @@ class App:
         self._ventana_collage = None
         self._ventana_cuadricula = None
         self._ventana_voz = None
+        self._ventana_editor_video = None
         self._cal_actual = None
         self._dia_cal_select = ""
         self._celdas_calendario = {}
@@ -2922,6 +4230,8 @@ class App:
         self._video_marco = {}
         self._video_edicion = {}
         self._video_musica = ""
+        self._video_vol_musica = None
+        self._video_vol_original = None
         self._reel_parametros = {}
         self._reel_fondo = "#000000"
         self._voz_cache = ""
@@ -4320,9 +5630,12 @@ class App:
             textvariable=self.var_video_fin, style="Pausa.TSpinbox",
         )
         self.spin_video_fin.pack(side="left", padx=4)
-        tk.Label(fila_video, text="0 = to the end · videos go out as Reels or Stories",
+        tk.Label(fila_video, text="0 = to the end · Reels or Stories",
                  bg=TARJETA, fg=TEXTO_SUAVE,
                  font=(FUENTE, 8)).pack(side="left", padx=(4, 0))
+        ttk.Button(
+            fila_video, text="Video editor…", command=self.abrir_editor_video,
+        ).pack(side="right")
         self.var_video_inicio.trace_add("write", lambda *_: self._cambiar_corte_video())
         self.var_video_fin.trace_add("write", lambda *_: self._cambiar_corte_video())
 
@@ -6206,6 +7519,12 @@ class App:
         if musica not in [nombre for nombre, _ruta in pistas_musica()]:
             musica = "None"
         self.var_musica.set(musica)
+        self.var_vol_musica.set(
+            self._volumen_ajuste(ajustes.get("volumen_musica", 100), 100)
+        )
+        self.var_vol_original.set(
+            self._volumen_ajuste(ajustes.get("volumen_original", 50), 50)
+        )
         fondo = str(ajustes.get("fondo", FONDOS_FOTO[0]))
         if fondo in FONDOS_FOTO:
             self.var_fondo.set(fondo)
@@ -6322,6 +7641,10 @@ class App:
             "video_inicio": str(self.var_video_inicio.get()).strip(),
             "video_fin": str(self.var_video_fin.get()).strip(),
             "musica": self.var_musica.get(),
+            "volumen_musica": self._volumen_actual(self.var_vol_musica, 100),
+            "volumen_original": self._volumen_actual(
+                self.var_vol_original, 50
+            ),
             "estilo_defecto": self.estilo_defecto,
             "preset_favoritos": list(self.preset_favoritos),
             "export_calidad": self.export_calidad,
@@ -6850,6 +8173,70 @@ class App:
         """Nombre de la pista libre elegida, o "" si es «None»."""
         nombre = str(self.var_musica.get() or "None")
         return nombre if ruta_musica(nombre) else ""
+
+    @staticmethod
+    def _volumen_ajuste(valor, defecto=100):
+        """Porcentaje de volumen 0..100; ``defecto`` si no es un número."""
+        try:
+            return int(round(min(100.0, max(0.0, float(valor)))))
+        except (TypeError, ValueError):
+            return int(defecto)
+
+    def _volumen_actual(self, variable, defecto):
+        """Valor 0..100 de una variable de volumen, sin fallar si está vacía."""
+        try:
+            valor = variable.get()
+        except (tk.TclError, ValueError):
+            valor = defecto
+        return self._volumen_ajuste(valor, defecto)
+
+    def _volumen_musica(self):
+        """Volumen de la música para ffmpeg: 0..1 (100 % = 1.0)."""
+        return self._volumen_actual(self.var_vol_musica, 100) / 100.0
+
+    def _volumen_original(self):
+        """Volumen del sonido original para ffmpeg: 0..1 (50 % = 0.5)."""
+        return self._volumen_actual(self.var_vol_original, 50) / 100.0
+
+    def abrir_editor_video(self):
+        """Abre el editor de video para el video de la vista previa."""
+        ruta = self._ruta_en_vista()
+        if not ruta or not es_video(ruta) or not Path(ruta).is_file():
+            messagebox.showinfo(
+                "Video editor",
+                "Choose a video in the list first. The editor works on the "
+                "video in the preview.",
+            )
+            return None
+        actual = self._ventana_editor_video
+        if actual is not None:
+            try:
+                if actual.viva():
+                    actual.alzar()
+                    return actual
+            except tk.TclError:
+                pass
+            self._ventana_editor_video = None
+        if not disponible():
+            messagebox.showinfo(
+                "Video editor",
+                "The video editor needs ffmpeg. Press «Download ffmpeg» in "
+                "LightSeeAI, or install ffmpeg or put ffmpeg.exe on the PATH.",
+            )
+            return None
+        if getattr(self, "ocupado", False):
+            messagebox.showinfo(
+                "Video editor", "Wait until the current task ends."
+            )
+            return None
+        if not datos_video(ruta).get("duracion"):
+            messagebox.showinfo(
+                "Video editor", "The video length could not be read."
+            )
+            return None
+        editor = _EditorVideo(self, ruta)
+        self._ventana_editor_video = editor
+        return editor
 
     def _cambiar_musica(self, _evento=None):
         """Guarda la música y actualiza la vista previa del video."""
@@ -7424,12 +8811,14 @@ class App:
             stroke_width=marco, stroke_fill=(0, 0, 0, alfa),
         )
 
-    def _overlay_video(self, borde, firma, posicion, estilo, carpeta):
+    def _overlay_video(self, borde, firma, posicion, estilo, carpeta,
+                       marco=None):
         """Marco y firma para un reel, en un PNG transparente de 1080x1920."""
         ancho, alto = ANCHO_REEL, ALTO_REEL
         if not borde:
             return None, "#000000"
-        marco = getattr(self, "_video_marco", {}) or {}
+        if marco is None:
+            marco = getattr(self, "_video_marco", {}) or {}
         tipo = marco_efectivo(str(marco.get("tipo") or "Classic"), False)
         rgb = _rgb_de(str(marco.get("color") or "#ffffff"))
         if tipo == "Film":
@@ -7476,10 +8865,17 @@ class App:
             giro = int(normalizar_edicion(parametros).get("giro") or 0) % 360
             cuadro = lambda imagen, p=parametros: editar_cuadro_video(imagen, p)
         musica = ruta_musica(getattr(self, "_video_musica", "")) or ""
+        volumen_musica = getattr(self, "_video_vol_musica", None)
+        if volumen_musica is None:
+            volumen_musica = self._volumen_musica()
+        volumen_original = getattr(self, "_video_vol_original", None)
+        if volumen_original is None:
+            volumen_original = self._volumen_original()
         return preparar_video(
             ruta, carpeta, overlay=overlay, fondo=color,
             desde=inicio, hasta=fin, cuadro=cuadro, giro=giro,
-            musica=musica,
+            musica=musica, volumen_musica=volumen_musica,
+            volumen_original=volumen_original,
         )
 
     def _fondo_reel(self, borde):
@@ -7523,10 +8919,13 @@ class App:
             "log", f"Making the photo reel with {total} photo(s)..."
         )
         musica = ruta_musica(getattr(self, "_video_musica", ""))
+        volumen_musica = getattr(self, "_video_vol_musica", None)
+        if volumen_musica is None:
+            volumen_musica = self._volumen_musica()
         archivo = preparar_reel_fotos(
             listas, carpeta, musica=musica,
             fondo=getattr(self, "_reel_fondo", "#000000"),
-            segundos=SEGUNDOS_FOTO_REEL,
+            segundos=SEGUNDOS_FOTO_REEL, volumen_musica=volumen_musica,
         )
         if self.detener.is_set():
             raise Detenido()
@@ -13908,6 +15307,8 @@ class App:
             for ruta in fotos if es_video(ruta)
         }
         self._video_musica = self._musica_elegida()
+        self._video_vol_musica = self._volumen_musica()
+        self._video_vol_original = self._volumen_original()
         if destino == "reel":
             self._reel_parametros = {
                 ruta: dict(self._parametros_foto(ruta))

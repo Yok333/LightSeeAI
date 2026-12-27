@@ -105,10 +105,12 @@ new programs that few people have downloaded yet.
   videos posted as Reels (videos use the Edit panel's rotation, crop,
   light, colour, filters and presets, and the preview shows the frame at
   the cut start; "Video cut (seconds)" cuts the start and the end;
-  "Download ffmpeg" in the window gets the free video tool when it is
+  "Video editor…" opens a window with a frame strip and handles, a player
+  with sound, music and volume sliders, shortcuts and "Export" (1080 × 1920
+  MP4); "Download ffmpeg" in the window gets the free video tool when it is
   missing), five free original music tracks for videos ("Music" in
-  Publish, all at the same volume, mixed with the video sound at 50 %
-  and with a fade out) and "Reel: all
+  Publish, all at the same volume, mixed with the video sound (50 % by
+  default, change it in the Video editor) and with a fade out) and "Reel: all
   photos in one video", which joins the photos in one vertical Reel with
   that music. The calendar shows pins and the state of each day; drag a
   pin to move it, or hold Ctrl to copy it.

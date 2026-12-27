@@ -49,6 +49,18 @@ of the window.
   "Reel: all photos in one video" en Publish: une las fotos con su marco,
   firma y edición en un Reel vertical (3 s cada foto, hasta 30 fotos) con
   esa música. Las pistas están en "assets/musica" y se pueden usar gratis.
+- Editor de video: botón "Video editor…" junto a "Video cut (seconds)" en
+  Publish. Ventana con reproductor (Play/Pause, con el sonido y la mezcla
+  reales), tira de 12 fotogramas con tiradores cian para el inicio y el fin
+  del corte, cabezal amarillo y regla de tiempos. Atajos: Espacio
+  reproduce/pausa, ←/→ mueven 0,1 s, Mayús+←/→ mueven 1 s, I fija el inicio
+  y O el fin. Deslizadores de volumen de la música y del sonido original
+  (0–100 %, guardados en ajustes; el original se desactiva si el video no
+  tiene sonido), botón "Play track" para oír la pista libre sola y botón
+  "Export" que guarda un Reel MP4 de 1080 × 1920 con corte, marco, firma,
+  edición, música y volúmenes. "Close" aplica los cambios a la app. El
+  reproductor usa un borrador pequeño (234 × 416) hecho con ffmpeg y el
+  sonido con ffplay; "Download ffmpeg" ahora instala los dos.
 - Auto post en segundo plano: la app instalada crea una tarea de Windows
   ("LightSeeAI AutoPost") con los días y horas del auto post de la cuenta
   activa. Windows abre la app en la bandeja a esa hora aunque estuviera

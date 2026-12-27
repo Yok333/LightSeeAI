@@ -1507,12 +1507,18 @@ class BaseConApp(unittest.TestCase):
     def setUp(self):
         app = self.app
         self._cancelar_timers()
+        editor = getattr(app, "_ventana_editor_video", None)
+        if editor is not None:
+            try:
+                editor.cerrar()
+            except Exception:  # noqa: BLE001 - limpieza de la prueba
+                pass
         for ventana in self._ventanas():
             ventana.destroy()
         app._ventana_asistente = None
         for atributo in ("_ventana_calendario", "_ventana_informe",
                          "_ventana_collage", "_ventana_cuadricula",
-                         "_ventana_voz"):
+                         "_ventana_voz", "_ventana_editor_video"):
             setattr(app, atributo, None)
         if getattr(app, "ocupado", False):
             app._poner_ocupado(False)
@@ -2999,6 +3005,10 @@ class BaseConFalsos(BaseConApp):
         app.var_video_inicio.set("0")
         app.var_video_fin.set("0")
         app.var_musica.set("None")
+        app.var_vol_musica.set(100)
+        app.var_vol_original.set(50)
+        app._video_vol_musica = None
+        app._video_vol_original = None
         app.var_cuenta_sel.set("")
         app.cuentas = []
         app.cuenta_activa = ""
@@ -7277,6 +7287,94 @@ class PruebaExtrasLibres(unittest.TestCase):
         ):
             self.assertEqual(reels.pistas_musica(), [])
 
+    def test_ffplay_y_tira_de_fotogramas(self):
+        import os
+        import reels
+        carpeta = self._tmp / "bin_play"
+        carpeta.mkdir()
+        entorno = {
+            "LIGHTSEEAI_FFMPEG": str(carpeta / "ffmpeg.exe"),
+            "LIGHTSEEAI_BIN": str(carpeta),
+            "PATH": r"C:\Windows\System32",
+        }
+        with mock.patch.dict(os.environ, entorno), \
+                mock.patch.object(reels.shutil, "which", return_value=None):
+            self.assertEqual(reels.ffplay(), "")
+            (carpeta / "ffmpeg.exe").write_bytes(b"MZ")
+            self.assertEqual(reels.ffplay(), "")
+            (carpeta / "ffplay.exe").write_bytes(b"MZ")
+            self.assertEqual(reels.ffplay(), str(carpeta / "ffplay.exe"))
+        if not reels.disponible():
+            self.skipTest("ffmpeg no esta instalado")
+        video = self._tmp / "tira_video.mp4"
+        reels._correr([
+            reels.ffmpeg(), "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=2",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            str(video),
+        ])
+        tira = reels.tira_fotogramas(video, 6, 48, 32)
+        self.assertIsNotNone(tira)
+        with Image.open(tira) as imagen:
+            self.assertEqual(imagen.size, (192, 48))
+        self.assertEqual(reels.tira_fotogramas(video, 6, 48, 32), tira)
+        self.assertIsNone(reels.tira_fotogramas(self._tmp / "nada.mp4"))
+
+    def test_proxy_de_video_y_volumenes(self):
+        import re
+        import reels
+        if not reels.disponible():
+            self.skipTest("ffmpeg no esta instalado")
+        programa = reels.ffmpeg()
+        video = self._tmp / "vol_video.mp4"
+        reels._correr([
+            programa, "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=2",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            str(video),
+        ])
+
+        def medir(ruta):
+            salida = reels._correr([
+                programa, "-hide_banner", "-i", str(ruta), "-af",
+                "volumedetect", "-f", "null", "-",
+            ], timeout=60)
+            texto = (salida.stderr or "") + (salida.stdout or "")
+            return float(
+                re.search(r"mean_volume:\s*(-?[\d.]+)\s*dB", texto).group(1)
+            )
+
+        proxy = reels.preparar_video(
+            video, self._tmp / "proxy_vol", fondo="#ffffff",
+            desde=0.0, hasta=2.0, musica="Sunny Walk",
+            volumen_musica=1.0, volumen_original=0.5,
+            tamano=(234, 416), fps=24,
+        )
+        datos = reels.datos_video(proxy)
+        self.assertEqual((datos["ancho"], datos["alto"]), (234, 416))
+        self.assertAlmostEqual(datos["fps"], 24.0, delta=0.6)
+        self.assertAlmostEqual(datos["duracion"], 2.0, delta=0.35)
+        self.assertTrue(datos.get("audio"))
+        alto = reels.preparar_video(
+            video, self._tmp / "proxy_alto", musica="Calm Sea",
+            volumen_musica=1.0, tamano=(234, 416), fps=24,
+        )
+        bajo = reels.preparar_video(
+            video, self._tmp / "proxy_bajo", musica="Calm Sea",
+            volumen_musica=0.25, tamano=(234, 416), fps=24,
+        )
+        self.assertGreater(medir(alto) - medir(bajo), 9.0)
+        foto = self._foto("foto_vol.jpg")
+        reel_alto = reels.preparar_reel_fotos(
+            [foto], self._tmp / "reel_vol_alto", musica="Tiny Steps",
+            segundos=1.0, volumen_musica=1.0,
+        )
+        reel_bajo = reels.preparar_reel_fotos(
+            [foto], self._tmp / "reel_vol_bajo", musica="Tiny Steps",
+            segundos=1.0, volumen_musica=0.25,
+        )
+        self.assertGreater(medir(reel_alto) - medir(reel_bajo), 9.0)
+
     def test_video_con_musica_y_corte_sin_ffmpeg_del_sistema(self):
         import os
         import reels
@@ -7433,6 +7531,7 @@ class PruebaExtrasLibres(unittest.TestCase):
         paquete = servidor_dir / "ffmpeg.zip"
         with zipfile.ZipFile(paquete, "w") as zipfile_abierto:
             zipfile_abierto.writestr("ffmpeg-test/bin/ffmpeg.exe", b"MZ-ffmpeg-falso")
+            zipfile_abierto.writestr("ffmpeg-test/bin/ffplay.exe", b"MZ-ffplay-falso")
         sha = hashlib.sha256(paquete.read_bytes()).hexdigest()
         (servidor_dir / "ffmpeg.zip.sha256").write_text(
             sha + "  ffmpeg.zip\n", encoding="utf-8"
@@ -7457,6 +7556,9 @@ class PruebaExtrasLibres(unittest.TestCase):
         )
         self.assertEqual(Path(ruta), destino / "ffmpeg.exe")
         self.assertEqual(Path(ruta).read_bytes(), b"MZ-ffmpeg-falso")
+        self.assertEqual(
+            (destino / "ffplay.exe").read_bytes(), b"MZ-ffplay-falso"
+        )
         self.assertTrue(avance)
         self.assertEqual(avance[-1], 100)
         (servidor_dir / "ffmpeg.zip.sha256").write_text("0" * 64, encoding="utf-8")
@@ -7868,6 +7970,535 @@ class PruebaExtrasApp(BaseConFalsos):
         self.assertEqual(posts[0]["destino"], "Reel")
         self.assertEqual(posts[0]["fotos"], ["clip.mp4"])
         self.assertNotIn(str(video), app.fotos)
+
+    def _esperar_hasta(self, condicion, segundos=8.0):
+        import time
+        fin = time.monotonic() + segundos
+        while time.monotonic() < fin:
+            self.app.raiz.update()
+            if condicion():
+                return True
+            time.sleep(0.02)
+        return bool(condicion())
+
+    def _archivos_editor(self):
+        cuadro = self._tmp / "cuadro_editor.jpg"
+        Image.new("RGB", (234, 416), (40, 90, 140)).save(
+            cuadro, "JPEG", quality=90
+        )
+        tira = self._tmp / "tira_editor.png"
+        Image.new("RGB", (768, 72), (80, 60, 40)).save(tira, "PNG")
+        return cuadro, tira
+
+    def test_ventana_editor_video_se_abre_y_se_cierra(self):
+        app = self.app
+        video = self.poner_foto("clip_editor_ui.mp4")
+        self.usar_fotos(video)
+        self.elegir(0)
+        self.assertIsNotNone(
+            self.buscar(app.paginas["publicar"], ttk.Button, "Video editor…")
+        )
+        cuadro, tira = self._archivos_editor()
+        capturado = []
+
+        def falso_preparar(ruta, carpeta, **kwargs):
+            capturado.append(kwargs)
+            destino = Path(carpeta) / "proxy.mp4"
+            destino.write_bytes(b"proxy")
+            return destino
+
+        with mock.patch.object(
+            pi, "datos_video", return_value={"duracion": 12.0, "audio": True}
+        ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
+                mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
+                mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
+                mock.patch.object(pi, "ffplay", return_value=""):
+            ed = app.abrir_editor_video()
+            self.assertIsNotNone(ed)
+            self.assertIs(app._ventana_editor_video, ed)
+            self.assertEqual(str(ed.ventana.title()), "Video editor")
+            self.assertTrue(ed.viva())
+            self.assertEqual(ed.boton_play.cget("text"), "Play")
+            self.assertEqual(
+                str(ed.etiqueta_corte.cget("text")),
+                "Start 0 s · End 12 s · Cut 12 s",
+            )
+            self.assertEqual(str(ed.etiqueta_tiempo.cget("text")), "0 s / 12 s")
+            self.assertEqual(
+                (int(ed.lienzo_vista.cget("width")),
+                 int(ed.lienzo_vista.cget("height"))),
+                (234, 416),
+            )
+            self.assertEqual(
+                (int(ed.lienzo_tira.cget("width")),
+                 int(ed.lienzo_tira.cget("height"))),
+                (768, 104),
+            )
+            self.assertTrue(ed.boton_pista.instate(["disabled"]))
+            self.assertNotEqual(
+                str(ed.escala_original.cget("state")), "disabled"
+            )
+            self.assertIsNotNone(ed._imagen_actual)
+            self.assertTrue(self._esperar_hasta(lambda: ed._proxy is not None))
+            self.assertEqual(
+                ed.etiqueta_estado.cget("text"),
+                "Preview ready · real mix (234 × 416)",
+            )
+            self.assertTrue(capturado)
+            self.assertEqual(capturado[-1].get("tamano"), (234, 416))
+            self.assertEqual(capturado[-1].get("fps"), 24)
+            self.assertTrue(self._esperar_hasta(lambda: ed._foto_tira is not None))
+            self.assertIs(app.abrir_editor_video(), ed)
+            self.buscar(ed.ventana, ttk.Button, "Close").invoke()
+            self.assertIsNone(app._ventana_editor_video)
+            self.assertFalse(ed.viva())
+            self.assertFalse(Path(ed._carpeta_trabajo).exists())
+
+    def test_editor_video_pide_video_y_ffmpeg(self):
+        app = self.app
+        self.usar_fotos(self.poner_foto("foto_sin_video.jpg"))
+        self.elegir(0)
+        self.assertIsNone(app.abrir_editor_video())
+        self.assertTrue(any(
+            tipo == "showinfo" and "Choose a video" in str(args)
+            for tipo, args in self.dialogos
+        ))
+        self.assertIsNone(app._ventana_editor_video)
+        video = self.poner_foto("clip_sin_ffmpeg.mp4")
+        self.usar_fotos(video)
+        self.elegir(len(app.fotos) - 1)
+        with mock.patch.object(pi, "disponible", return_value=False):
+            self.assertIsNone(app.abrir_editor_video())
+        self.assertTrue(any(
+            tipo == "showinfo" and "needs ffmpeg" in str(args)
+            for tipo, args in self.dialogos
+        ))
+        self.assertIsNone(app._ventana_editor_video)
+
+    def test_editor_corte_largo_sin_audio_y_play(self):
+        app = self.app
+        video = self.poner_foto("clip_editor_largo.mp4")
+        self.usar_fotos(video)
+        self.elegir(0)
+        cuadro, tira = self._archivos_editor()
+        self.assertTrue(video.exists())
+        capturado = []
+
+        def falso_preparar(ruta, carpeta, **kwargs):
+            capturado.append(kwargs)
+            destino = Path(carpeta) / "proxy.mp4"
+            destino.write_bytes(b"proxy")
+            return destino
+
+        with mock.patch.object(
+            pi, "datos_video", return_value={"duracion": 200.0}
+        ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
+                mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
+                mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
+                mock.patch.object(pi, "ffplay", return_value=""):
+            ed = app.abrir_editor_video()
+            self.assertIn(
+                "(longer than 90 s)", str(ed.etiqueta_corte.cget("text"))
+            )
+            self.assertEqual(str(ed.etiqueta_corte.cget("fg")), pi.AVISO)
+            self.assertEqual(
+                str(ed.escala_original.cget("state")), "disabled"
+            )
+            self.assertEqual(
+                str(ed.etiqueta_vol_original.cget("text")), "no sound"
+            )
+            with mock.patch.object(ed, "_iniciar_repro") as inicio:
+                ed.alternar_reproduccion()
+                self.assertTrue(ed._querer_play)
+                self.assertEqual(
+                    str(ed.etiqueta_estado.cget("text")),
+                    "Preparing preview…",
+                )
+                self.assertTrue(self._esperar_hasta(lambda: inicio.called))
+                self.assertFalse(ed._querer_play)
+            ed._repro = True
+            ed.boton_play.configure(text="Pause")
+            ed._detener_repro()
+            self.assertEqual(str(ed.boton_play.cget("text")), "Play")
+            self.assertEqual(
+                str(ed.etiqueta_estado.cget("text")),
+                "Paused · preview ready",
+            )
+            ed._terminar_repro()
+            self.assertEqual(
+                str(ed.etiqueta_estado.cget("text")),
+                "Preview ready · real mix (234 × 416)",
+            )
+            self.assertEqual(capturado[-1].get("volumen_original"), 0.5)
+            app.var_video_inicio.set("0")
+            app.var_video_fin.set("0")
+            ed.cerrar()
+            self.assertIsNone(app._ventana_editor_video)
+
+    def test_editor_tiradores_y_atajos(self):
+        app = self.app
+        video = self.poner_foto("clip_editor_corte.mp4")
+        self.usar_fotos(video)
+        self.elegir(0)
+        cuadro, tira = self._archivos_editor()
+
+        def falso_preparar(ruta, carpeta, **kwargs):
+            destino = Path(carpeta) / "proxy.mp4"
+            destino.write_bytes(b"proxy")
+            return destino
+
+        campo = SimpleNamespace(
+            winfo_toplevel=lambda: SimpleNamespace(
+                focus_get=lambda: SimpleNamespace(
+                    winfo_class=lambda: "Entry"
+                )
+            )
+        )
+        evento_campo = SimpleNamespace(widget=campo)
+        evento = SimpleNamespace(widget=None)
+        with mock.patch.object(
+            pi, "datos_video", return_value={"duracion": 10.0, "audio": True}
+        ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
+                mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
+                mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
+                mock.patch.object(pi, "ffplay", return_value=""):
+            ed = app.abrir_editor_video()
+            self.assertTrue(ed.ventana.bind("<space>"))
+            self.assertTrue(ed.ventana.bind("<Left>"))
+            self.assertTrue(ed.ventana.bind("<Shift-Left>"))
+            self.assertTrue(ed.ventana.bind("<KeyPress-i>"))
+            self.assertTrue(ed.ventana.bind("<KeyPress-o>"))
+            ed.tiempo = 3.0
+            self.assertEqual(ed._atajo_mover(evento, 0.1), "break")
+            self.assertAlmostEqual(ed.tiempo, 3.1, places=4)
+            ed._atajo_mover(evento, -1.0)
+            self.assertAlmostEqual(ed.tiempo, 2.1, places=4)
+            ed.tiempo = 2.0
+            self.assertEqual(ed._atajo_inicio(evento), "break")
+            ed.tiempo = 6.5
+            self.assertEqual(ed._atajo_fin(evento), "break")
+            self.assertAlmostEqual(ed.inicio, 2.0, places=3)
+            self.assertAlmostEqual(ed.fin, 6.5, places=3)
+            self.assertEqual(app.var_video_inicio.get(), "2")
+            self.assertEqual(app.var_video_fin.get(), "6.5")
+            self.assertIn(
+                "Start 2 s · End 6.5 s · Cut 4.5 s",
+                str(ed.etiqueta_corte.cget("text")),
+            )
+            guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+            self.assertEqual(
+                (guardado["video_inicio"], guardado["video_fin"]),
+                ("2", "6.5"),
+            )
+            self.assertIsNone(ed._atajo_mover(evento_campo, 5.0))
+            self.assertIsNone(ed._atajo_inicio(evento_campo))
+            self.assertIsNone(ed._atajo_play(evento_campo))
+            self.assertAlmostEqual(ed.tiempo, 6.5, places=3)
+            self.assertAlmostEqual(ed.inicio, 2.0, places=3)
+            xf = ed._x(ed.fin)
+            ed._pulsar_tira(SimpleNamespace(x=int(xf), y=30))
+            self.assertEqual(ed._arrastre, "fin")
+            ed._mover_tira(SimpleNamespace(x=768, y=30))
+            ed._soltar_tira(SimpleNamespace(x=768, y=30))
+            self.assertEqual(app.var_video_fin.get(), "0")
+            self.assertAlmostEqual(ed.fin, 10.0, places=3)
+            xi = int(ed._x(ed.inicio))
+            ed._pulsar_tira(SimpleNamespace(x=xi, y=30))
+            self.assertEqual(ed._arrastre, "inicio")
+            ed._mover_tira(SimpleNamespace(x=768, y=30))
+            self.assertAlmostEqual(ed.inicio, 9.8, places=3)
+            ed._mover_tira(SimpleNamespace(x=ed._x(4.0), y=30))
+            ed._soltar_tira(SimpleNamespace(x=ed._x(4.0), y=30))
+            self.assertEqual(app.var_video_inicio.get(), "4")
+            self.assertAlmostEqual(ed.inicio, 4.0, places=2)
+            ed._pulsar_tira(SimpleNamespace(x=ed._x(5.0), y=30))
+            self.assertEqual(ed._arrastre, "cabezal")
+            self.assertAlmostEqual(ed.tiempo, 5.0, places=2)
+            ed._soltar_tira(SimpleNamespace(x=ed._x(5.0), y=30))
+            ed.cerrar()
+            self.assertIsNone(app._ventana_editor_video)
+            self.assertTrue(self._esperar_hasta(
+                lambda: not Path(ed._carpeta_trabajo).exists()
+            ))
+
+    def test_editor_volumenes_musica_y_pista(self):
+        app = self.app
+        video = self.poner_foto("clip_editor_vol.mp4")
+        self.usar_fotos(video)
+        self.elegir(0)
+        cuadro, tira = self._archivos_editor()
+        nombres = [nombre for nombre, _ruta in pi.pistas_musica()]
+        capturado = []
+
+        def falso_preparar(ruta, carpeta, **kwargs):
+            capturado.append(kwargs)
+            destino = Path(carpeta) / "proxy.mp4"
+            destino.write_bytes(b"proxy")
+            return destino
+
+        class FalsoProceso:
+            def __init__(self, orden, **kwargs):
+                self.orden = orden
+                self.kwargs = kwargs
+                self.terminado = False
+
+            def poll(self):
+                return 0 if self.terminado else None
+
+            def terminate(self):
+                self.terminado = True
+
+        procesos = []
+
+        def falso_popen(orden, **kwargs):
+            proceso = FalsoProceso(orden, **kwargs)
+            procesos.append(proceso)
+            return proceso
+
+        with mock.patch.object(
+            pi, "datos_video", return_value={"duracion": 10.0, "audio": True}
+        ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
+                mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
+                mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
+                mock.patch.object(pi, "ffplay", return_value=""):
+            ed = app.abrir_editor_video()
+            self.assertTrue(
+                self._esperar_hasta(lambda: ed._proxy is not None)
+            )
+            self.assertEqual(capturado[-1].get("volumen_musica"), 1.0)
+            self.assertEqual(capturado[-1].get("volumen_original"), 0.5)
+            ed.var_vol_musica.set(35)
+            ed.var_vol_original.set(80)
+            ed._mover_volumen()
+            self.assertEqual(
+                str(ed.etiqueta_vol_musica.cget("text")), "35%"
+            )
+            self.assertEqual(
+                str(ed.etiqueta_vol_original.cget("text")), "80%"
+            )
+            self.assertEqual(app.var_vol_musica.get(), 100)
+            self.assertTrue(self._esperar_hasta(
+                lambda: app.var_vol_musica.get() == 35
+            ))
+            self.assertEqual(app.var_vol_original.get(), 80)
+            guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+            self.assertEqual(
+                (guardado["volumen_musica"], guardado["volumen_original"]),
+                (35, 80),
+            )
+            self.assertTrue(self._esperar_hasta(lambda: (
+                capturado[-1].get("volumen_musica") == 0.35
+                and capturado[-1].get("volumen_original") == 0.8
+            )))
+            ed.var_musica.set(nombres[0])
+            ed._cambiar_musica()
+            self.assertEqual(app.var_musica.get(), nombres[0])
+            self.assertFalse(ed.boton_pista.instate(["disabled"]))
+            self.assertEqual(
+                json.loads(
+                    pi.AJUSTES_FILE.read_text(encoding="utf-8")
+                )["musica"],
+                nombres[0],
+            )
+            self.assertTrue(self._esperar_hasta(lambda: (
+                capturado[-1].get("musica")
+                and Path(str(capturado[-1]["musica"]))
+                == Path(pi.ruta_musica(nombres[0]))
+            )))
+            ed.var_musica.set("None")
+            ed._cambiar_musica()
+            self.assertTrue(ed.boton_pista.instate(["disabled"]))
+            self.assertTrue(self._esperar_hasta(
+                lambda: capturado[-1].get("musica") == ""
+            ))
+            ed.var_musica.set(nombres[0])
+            ed._cambiar_musica()
+            with mock.patch.object(pi, "ffplay", return_value="ffplay.exe"), \
+                    mock.patch.object(
+                        pi.subprocess, "Popen", side_effect=falso_popen
+                    ):
+                ed.alternar_pista()
+                self.assertEqual(len(procesos), 1)
+                self.assertIn("-nodisp", procesos[0].orden)
+                self.assertIn("-autoexit", procesos[0].orden)
+                self.assertIn(
+                    str(pi.ruta_musica(nombres[0])), procesos[0].orden
+                )
+                self.assertEqual(
+                    str(ed.boton_pista.cget("text")), "Stop track"
+                )
+                ed.alternar_pista()
+                self.assertTrue(procesos[0].terminado)
+                self.assertEqual(
+                    str(ed.boton_pista.cget("text")), "Play track"
+                )
+            ed.alternar_pista()
+            self.assertTrue(any(
+                tipo == "showinfo" and "ffplay" in str(args)
+                for tipo, args in self.dialogos
+            ))
+            ed.var_vol_musica.set(20)
+            ed._mover_volumen()
+            ed.cerrar()
+            self.assertEqual(app.var_vol_musica.get(), 20)
+            guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+            self.assertEqual(guardado["volumen_musica"], 20)
+            self.assertIsNone(app._ventana_editor_video)
+            self.assertTrue(self._esperar_hasta(
+                lambda: not Path(ed._carpeta_trabajo).exists()
+            ))
+
+    def test_editor_export_y_errores(self):
+        import threading
+        app = self.app
+        video = self.poner_foto("clip_editor_export.mp4")
+        self.usar_fotos(video)
+        self.elegir(0)
+        cuadro, tira = self._archivos_editor()
+        nombres = [nombre for nombre, _ruta in pi.pistas_musica()]
+        app.var_video_inicio.set("1")
+        app.var_video_fin.set("3")
+        app.var_vol_musica.set(40)
+        app.var_vol_original.set(25)
+        app.var_musica.set(nombres[0])
+        bloquear = threading.Event()
+        visto = {}
+
+        def falso_preparar(ruta, carpeta, **kwargs):
+            if kwargs.get("tamano") is None:
+                visto.update(kwargs)
+                visto["ruta"] = ruta
+                bloquear.wait(5)
+                destino = Path(carpeta) / "final.mp4"
+                destino.write_bytes(b"mp4-final")
+                return destino
+            destino = Path(carpeta) / "proxy.mp4"
+            destino.write_bytes(b"proxy")
+            return destino
+
+        salida = self._tmp / "reel_exportado.mp4"
+        with mock.patch.object(
+            pi, "datos_video", return_value={"duracion": 10.0, "audio": True}
+        ), mock.patch.object(pi, "fotograma", return_value=cuadro), \
+                mock.patch.object(pi, "tira_fotogramas", return_value=tira), \
+                mock.patch.object(pi, "preparar_video", side_effect=falso_preparar), \
+                mock.patch.object(pi, "ffplay", return_value=""), \
+                mock.patch.object(
+                    pi.filedialog, "asksaveasfilename",
+                    return_value=str(salida),
+                ):
+            ed = app.abrir_editor_video()
+            self.assertTrue(
+                self._esperar_hasta(lambda: ed._proxy is not None)
+            )
+            ed.exportar()
+            self.assertTrue(ed._exportando)
+            self.assertTrue(ed.boton_export.instate(["disabled"]))
+            self.assertEqual(
+                str(ed.etiqueta_estado.cget("text")), "Exporting…"
+            )
+            self.assertFalse(salida.exists())
+            bloquear.set()
+            self.assertTrue(self._esperar_hasta(lambda: not ed._exportando))
+            self.assertEqual(salida.read_bytes(), b"mp4-final")
+            self.assertFalse(ed.boton_export.instate(["disabled"]))
+            self.assertEqual(visto.get("desde"), 1.0)
+            self.assertEqual(visto.get("hasta"), 3.0)
+            self.assertEqual(visto.get("volumen_musica"), 0.4)
+            self.assertEqual(visto.get("volumen_original"), 0.25)
+            self.assertEqual(
+                Path(str(visto.get("musica"))),
+                Path(pi.ruta_musica(nombres[0])),
+            )
+            self.assertTrue(any(
+                tipo == "showinfo" and any(
+                    "Reel exported" in str(dato)
+                    and str(salida) in str(dato)
+                    for dato in args
+                )
+                for tipo, args in self.dialogos
+            ))
+            with mock.patch.object(
+                pi.filedialog, "asksaveasfilename", return_value=""
+            ):
+                ed.exportar()
+            self.assertFalse(ed._exportando)
+
+            def falla(ruta, carpeta, **kwargs):
+                if kwargs.get("tamano") is None:
+                    raise RuntimeError("The Reel could not be made.")
+                destino = Path(carpeta) / "proxy.mp4"
+                destino.write_bytes(b"proxy")
+                return destino
+
+            with mock.patch.object(pi, "preparar_video", side_effect=falla):
+                ed.exportar()
+                self.assertTrue(
+                    self._esperar_hasta(lambda: not ed._exportando)
+                )
+            self.assertTrue(any(
+                tipo == "showerror" and "could not be made" in str(args)
+                for tipo, args in self.dialogos
+            ))
+            self.assertFalse(ed.boton_export.instate(["disabled"]))
+            ed.cerrar()
+
+    def test_publicar_usa_los_volumenes_guardados(self):
+        app = self.app
+        nombres = [nombre for nombre, _ruta in pi.pistas_musica()]
+        app.var_musica.set(nombres[0])
+        app.var_vol_musica.set(40)
+        app.var_vol_original.set(25)
+        video = str(self.poner_foto("clip_vol_ok.mp4"))
+        self.usar_fotos(video)
+        visto = {}
+
+        def falso_preparar(ruta, carpeta, **kwargs):
+            visto.update(kwargs)
+            destino = Path(carpeta) / "reel.mp4"
+            destino.write_bytes(b"reel")
+            return destino
+
+        with mock.patch.object(pi, "preparar_video", side_effect=falso_preparar):
+            self.publicar("Video con volumen", destino="separadas")
+        self.assertEqual(len(self.cliente.reels), 1)
+        self.assertEqual(visto.get("volumen_musica"), 0.4)
+        self.assertEqual(visto.get("volumen_original"), 0.25)
+        app.var_vol_musica.set(30)
+        foto1 = str(self.poner_foto("reel_vol_a.jpg"))
+        foto2 = str(self.poner_foto("reel_vol_b.jpg"))
+        self.usar_fotos(foto1, foto2)
+        visto2 = {}
+
+        def falso_reel(imagenes, carpeta, **kwargs):
+            visto2.update(kwargs)
+            destino = Path(carpeta) / "reel_fotos.mp4"
+            destino.write_bytes(b"reel")
+            return destino
+
+        with mock.patch.object(
+            pi, "preparar_reel_fotos", side_effect=falso_reel
+        ):
+            self.publicar("Reel con volumen", destino="reel")
+        self.assertEqual(visto2.get("volumen_musica"), 0.3)
+        app.var_vol_musica.set(35)
+        app.var_vol_original.set(65)
+        app._guardar_ajustes()
+        app.var_vol_musica.set(100)
+        app.var_vol_original.set(50)
+        app._cargar_ajustes()
+        self.assertEqual(app.var_vol_musica.get(), 35)
+        self.assertEqual(app.var_vol_original.get(), 65)
+        self.assertEqual(app._volumen_musica(), 0.35)
+        self.assertEqual(app._volumen_original(), 0.65)
+        datos = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        datos["volumen_musica"] = "raro"
+        datos["volumen_original"] = 999
+        pi.AJUSTES_FILE.write_text(json.dumps(datos), encoding="utf-8")
+        app._cargar_ajustes()
+        self.assertEqual(app.var_vol_musica.get(), 100)
+        self.assertEqual(app.var_vol_original.get(), 100)
+        self.assertEqual(pi.App._volumen_ajuste(-5, 50), 0)
 
     def test_calendario_fija_fotos_y_el_auto_las_usa_primero(self):
         app = self.app

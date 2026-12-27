@@ -149,9 +149,23 @@ All of these extra tools are free and live inside the app:
   LightSeeAI (Sunny Walk, Calm Sea, City Lights, Golden Hour and Tiny
   Steps). All five play at the same volume. Choose one for a video and it
   becomes the sound of the Reel; the original sound of the video stays at
-  50 % and the music fades in at the start and out at the end. The same list works for photos: choose "Reel: all photos in one
+  50 % (change it with the volume sliders in the Video editor) and the music
+  fades in at the start and out at the end. The same list works for photos: choose "Reel: all photos in one
   video" in Publish and the app joins the photos with their border, frame,
   signature and edit in one vertical Reel (3 seconds each) with that music.
+- Video editor: press "Video editor…" next to "Video cut (seconds)" in
+  Publish. A window opens with a player on the left (Play/Pause with sound)
+  and the frame strip on the right, with two cyan handles for the cut start
+  and end. Drag the handles, or move the yellow playhead and press I (cut
+  start) and O (cut end). Shortcuts: Space plays or pauses, Left/Right move
+  0.1 s and Shift+Left/Right move 1 s. Below the strip: choose the music,
+  "Play track" plays the free track alone, and the sliders set the music
+  volume and the original sound volume (0 to 100 %; the original slider is
+  off when the video has no sound). The player shows and sounds the real
+  mix. "Export" saves a 1080 x 1920 Reel MP4 with the cut, frame, signature,
+  edit, music and volumes; "Close" returns to LightSeeAI and applies the
+  changes. The editor needs ffmpeg and ffplay (both come with "Download
+  ffmpeg").
 
 
 The steps of the window
